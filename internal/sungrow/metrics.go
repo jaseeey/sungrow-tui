@@ -1,0 +1,207 @@
+package sungrow
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"time"
+
+	mclient "sungrow-manager/internal/modbus"
+)
+
+// Metrics is one reading of the inverter. Fields that could not be read stay zero and are absent from Valid, which is
+// keyed by JSON name.
+type Metrics struct {
+	Timestamp         time.Time       `json:"timestamp"`
+	PVPowerW          float64         `json:"pv_power_w"`
+	GridPowerW        float64         `json:"grid_power_w"`    // positive when importing
+	BatteryPowerW     float64         `json:"battery_power_w"` // positive when discharging
+	BatterySOCPercent float64         `json:"battery_soc_percent"`
+	BatteryVoltageV   float64         `json:"battery_voltage_v"`
+	MPPT1VoltageV     float64         `json:"mppt1_voltage_v"`
+	MPPT2VoltageV     float64         `json:"mppt2_voltage_v"`
+	MPPT3VoltageV     float64         `json:"mppt3_voltage_v"`
+	MPPT1CurrentA     float64         `json:"mppt1_current_a"`
+	MPPT2CurrentA     float64         `json:"mppt2_current_a"`
+	MPPT3CurrentA     float64         `json:"mppt3_current_a"`
+	InverterPowerW    float64         `json:"inverter_power_w"`
+	HomeLoadW         float64         `json:"home_load_w"`
+	ExportPowerW      float64         `json:"export_power_w"` // positive when exporting
+	Valid             map[string]bool `json:"-"`
+	Notes             []string        `json:"notes,omitempty"`
+}
+
+// MarshalJSON writes null for values that could not be read.
+func (m Metrics) MarshalJSON() ([]byte, error) {
+	type plain Metrics
+	b, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	for name, v := range out {
+		if _, isNumber := v.(float64); isNumber && !m.Valid[name] {
+			out[name] = nil
+		}
+	}
+	return json.Marshal(out)
+}
+
+// Text returns text when the named field was read, and a dash otherwise.
+func (m Metrics) Text(field, text string) string {
+	if !m.Valid[field] {
+		return "—"
+	}
+	return text
+}
+
+type LimitStatus struct {
+	Enabled   bool    `json:"enabled"`
+	LimitKW   float64 `json:"limit_kw"`
+	RawEnable uint16  `json:"raw_enable"`
+	RawLimit  uint16  `json:"raw_limit"`
+}
+
+type Reader struct {
+	C      mclient.Client
+	Logger *slog.Logger
+}
+
+// ReadMetrics reads every metric block. A block that fails is recorded in Notes; an error is returned when the
+// inverter is unreachable or no block could be read.
+func (r *Reader) ReadMetrics() (Metrics, error) {
+	m := Metrics{Timestamp: time.Now(), Valid: map[string]bool{}}
+	blocks := []struct {
+		name       string
+		start, qty uint16
+		decode     func(block)
+	}{
+		{"solar", regMPPT1Voltage, 8, m.decodeSolar},
+		{"battery power", regBatteryPower, 2, m.decodeBatteryPower},
+		{"load and battery", regLoadPower, 16, m.decodeLoadAndBattery},
+		{"inverter power", regInverterPower, 2, m.decodeInverterPower},
+	}
+	var errs []error
+	for _, blk := range blocks {
+		b, err := readRegs(r.C.ReadInput, blk.start, blk.qty)
+		if errors.Is(err, mclient.ErrConnect) {
+			return m, err
+		}
+		if err != nil {
+			err = fmt.Errorf("%s read failed: %w", blk.name, err)
+			errs = append(errs, err)
+			m.Notes = append(m.Notes, err.Error())
+			if r.Logger != nil {
+				r.Logger.Debug("block read failed", "err", err)
+			}
+			continue
+		}
+		blk.decode(block{b, blk.start})
+	}
+	if len(errs) == len(blocks) {
+		return m, errors.Join(errs...)
+	}
+	return m, nil
+}
+
+func (m *Metrics) decodeSolar(b block) {
+	m.setU16("mppt1_voltage_v", &m.MPPT1VoltageV, b, regMPPT1Voltage)
+	m.setU16("mppt1_current_a", &m.MPPT1CurrentA, b, regMPPT1Current)
+	m.setU16("mppt2_voltage_v", &m.MPPT2VoltageV, b, regMPPT2Voltage)
+	m.setU16("mppt2_current_a", &m.MPPT2CurrentA, b, regMPPT2Current)
+	m.setU16("mppt3_voltage_v", &m.MPPT3VoltageV, b, regMPPT3Voltage)
+	m.setU16("mppt3_current_a", &m.MPPT3CurrentA, b, regMPPT3Current)
+	if v := b.u32(regPVPower); v != math.MaxUint32 {
+		m.PVPowerW = float64(v)
+		m.Valid["pv_power_w"] = true
+	}
+}
+
+func (m *Metrics) decodeBatteryPower(b block) {
+	m.setS32("battery_power_w", &m.BatteryPowerW, b, regBatteryPower)
+}
+
+func (m *Metrics) decodeLoadAndBattery(b block) {
+	m.setS32("home_load_w", &m.HomeLoadW, b, regLoadPower)
+	m.setS32("export_power_w", &m.ExportPowerW, b, regExportPower)
+	if m.Valid["export_power_w"] {
+		m.GridPowerW = 0 - m.ExportPowerW // not unary minus, which would give -0
+		m.Valid["grid_power_w"] = true
+	}
+	m.setU16("battery_voltage_v", &m.BatteryVoltageV, b, regBatteryVoltage)
+	m.setU16("battery_soc_percent", &m.BatterySOCPercent, b, regBatterySOC)
+}
+
+func (m *Metrics) decodeInverterPower(b block) {
+	m.setS32("inverter_power_w", &m.InverterPowerW, b, regInverterPower)
+}
+
+// setU16 stores a value in tenths unless the register holds the "not available" marker.
+func (m *Metrics) setU16(field string, dst *float64, b block, reg uint16) {
+	if v := b.u16(reg); v != math.MaxUint16 {
+		*dst = float64(v) / 10
+		m.Valid[field] = true
+	}
+}
+
+// setS32 stores a value in watts unless the registers hold the "not available" marker.
+func (m *Metrics) setS32(field string, dst *float64, b block, reg uint16) {
+	if v := int32(b.u32(reg)); v != math.MaxInt32 {
+		*dst = float64(v)
+		m.Valid[field] = true
+	}
+}
+
+// block is a run of registers addressed by register number.
+type block struct {
+	data  []byte
+	start uint16
+}
+
+func (b block) u16(reg uint16) uint16 {
+	return U16(b.data, int(reg-b.start))
+}
+
+func (b block) u32(reg uint16) uint32 {
+	return U32(b.data, int(reg-b.start))
+}
+
+func (r *Reader) ReadSerial() (string, error) {
+	b, err := readRegs(r.C.ReadInput, regSerial, 10)
+	if err != nil {
+		return "", err
+	}
+	return ASCIIFromRegs(b), nil
+}
+
+func (r *Reader) ReadLimitStatus() (LimitStatus, error) {
+	limit, err := readRegs(r.C.ReadHolding, regExportLimit, 1)
+	if err != nil {
+		return LimitStatus{}, err
+	}
+	mode, err := readRegs(r.C.ReadHolding, regExportLimitMode, 1)
+	if err != nil {
+		return LimitStatus{}, err
+	}
+	ls := LimitStatus{RawEnable: U16(mode, 0), RawLimit: U16(limit, 0)}
+	ls.Enabled = ls.RawEnable == exportLimitEnabled
+	ls.LimitKW = float64(ls.RawLimit) / 1000
+	return ls, nil
+}
+
+// readRegs reads qty registers from a 1-based register number and rejects short replies.
+func readRegs(read func(addr, qty uint16) ([]byte, error), start, qty uint16) ([]byte, error) {
+	b, err := read(mclient.To0Based(start), qty)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) < int(qty)*2 {
+		return nil, fmt.Errorf("short reply: %d bytes for %d registers", len(b), qty)
+	}
+	return b, nil
+}
