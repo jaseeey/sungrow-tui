@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -158,7 +159,7 @@ func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
 		} else if n == solar && a.color != dimColor {
 			a.text += fmt.Sprintf(" · %.0f%%", spare)
 		}
-		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, a, color)
+		m.drawLargeAbove(c, l, corner, power, a, m.extraText(n), color)
 		return
 	}
 	if l.isRoomy() {
@@ -188,6 +189,20 @@ func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
 	}
 	c.centered(corner.x, corner.y+1, l.boxWidth, power, m.liveColor(text))
 	c.centered(corner.x, corner.y+2, l.boxWidth, a.short, m.liveColor(text))
+}
+
+// extraText is the second line of text in a box with a picture, or empty when there is nothing more to say.
+func (m model) extraText(n node) string {
+	switch n {
+	case solar:
+		return m.panelsText()
+	case battery:
+		return joined(
+			m.known("battery_temperature_c", "%.0f °C", m.metrics.BatteryTemperatureC),
+			m.known("battery_health_percent", "health %.0f%%", m.metrics.BatteryHealthPercent),
+		)
+	}
+	return ""
 }
 
 // drawCharge draws the battery level as a bar, in red when it is low.
@@ -220,25 +235,60 @@ func (m model) drawInverter(c canvas, l layout) {
 	power := m.metrics.Text("inverter_power_w", formatPower(m.metrics.InverterPowerW))
 	if width == l.boxWidth {
 		loss := "loss " + m.metrics.Text("inverter_loss_w", formatPower(m.metrics.InverterLossW))
+		temperature := m.known("inverter_temperature_c", "%.0f °C", m.metrics.InverterTemperatureC)
+		text, extra := m.loadText(), joined(temperature, loss)
+		if text == "" {
+			text, extra = extra, ""
+		}
 		if l.hasIcons() {
 			for y, row := range inverterIcon {
 				c.text(corner.x+2, corner.y+2+l.spareRows()+y, row, m.liveColor(textColor))
 			}
 		}
-		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, advice{text: loss, color: dimColor}, textColor)
+		m.drawLargeAbove(c, l, corner, power, advice{text: text, color: dimColor}, extra, textColor)
 		return
 	}
+	if percent, isKnown := m.loadPercent(); isKnown {
+		if text := fmt.Sprintf("%s · %.0f%%", power, percent); utf8.RuneCountInString(text) <= width-2 {
+			power = text
+		}
+	}
 	c.centered(corner.x, l.hub.y, width, power, m.liveColor(textColor))
+}
+
+// known formats a reading, or returns nothing when there is none.
+func (m model) known(field, format string, value float64) string {
+	if !m.metrics.Valid[field] {
+		return ""
+	}
+	return fmt.Sprintf(format, value)
+}
+
+// joined puts the parts that are not empty on one line.
+func joined(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
+}
+
+// drawLargeAbove fills a box with a large number above a line of text, and a second one when there is more to say.
+func (m model) drawLargeAbove(
+	c canvas, l layout, corner point, number string, a advice, extra string, color lipgloss.Color,
+) {
+	textRow := 6 + l.spareRows()
+	if extra != "" {
+		if l.spareRows() == 0 {
+			textRow-- // to keep a blank row above the border
+		}
+		left, width := l.besideIcon(corner.x)
+		c.centered(left, corner.y+textRow+1, width, extra, dimColor)
+	}
+	m.drawLarge(c, l, corner, 2+l.spareRows(), textRow, number, a, color)
 }
 
 // drawLarge fills a box with a large number and a line of text, each on the given row of the box and beside any icon.
 func (m model) drawLarge(
 	c canvas, l layout, corner point, numberRow, textRow int, number string, a advice, color lipgloss.Color,
 ) {
-	left, width := corner.x, l.boxWidth
-	if l.hasIcons() {
-		left, width = left+2+iconWidth, width-3-iconWidth
-	}
+	left, width := l.besideIcon(corner.x)
 	for i, row := range largeText(number) {
 		c.centered(left, corner.y+numberRow+i, width, row, m.liveColor(color))
 	}
@@ -322,7 +372,7 @@ func (m model) listView(width, height int, lines []labeled) string {
 		c.text(left, top+i*spacing, line.label, dimColor)
 		c.text(left+valueColumn, top+i*spacing, shortened(line.value, width-left-valueColumn), textColor)
 	}
-	problemTop := max(top+len(lines)*spacing, height-1-len(problems))
+	problemTop := max(top, height-1-len(problems)) // over the last lines when there is no room for both
 	for i, problem := range problems {
 		c.text(0, problemTop+i, problem, errorColor)
 	}
@@ -488,16 +538,22 @@ func (m model) detailLines() []labeled {
 		voltage := number(fmt.Sprintf("mppt%d_voltage_v", n), "%.1f V", volts)
 		return voltage + "  " + number(fmt.Sprintf("mppt%d_current_a", n), "%.1f A", amps)
 	}
-	return append([]labeled{
+	level := number("battery_soc_percent", "%.1f%%", d.BatterySOCPercent)
+	health := number("battery_health_percent", "%.0f%%", d.BatteryHealthPercent)
+	power := d.Text("inverter_power_w", formatPower(d.InverterPowerW))
+	loss := d.Text("inverter_loss_w", formatPower(d.InverterLossW))
+	lines := []labeled{
 		{"String 1", tracker(1, d.MPPT1VoltageV, d.MPPT1CurrentA)},
 		{"String 2", tracker(2, d.MPPT2VoltageV, d.MPPT2CurrentA)},
 		{"String 3", tracker(3, d.MPPT3VoltageV, d.MPPT3CurrentA)},
-		{"Battery level", number("battery_soc_percent", "%.1f%%", d.BatterySOCPercent)},
-		{"Battery voltage", number("battery_voltage_v", "%.1f V", d.BatteryVoltageV)},
-		{"Inverter power", d.Text("inverter_power_w", formatPower(d.InverterPowerW))},
-		{"Inverter loss", d.Text("inverter_loss_w", formatPower(d.InverterLossW))},
+		{"Battery level", level + "  " + number("battery_voltage_v", "%.1f V", d.BatteryVoltageV)},
+		{"Battery health", health + "  " + number("battery_temperature_c", "%.1f °C", d.BatteryTemperatureC)},
+		{"Inverter power", strings.TrimSpace(power + "  " + m.loadText())},
+		{"Inverter loss", loss + "  " + number("inverter_temperature_c", "%.1f °C", d.InverterTemperatureC)},
+		{"Grid frequency", number("grid_frequency_hz", "%.2f Hz", d.GridFrequencyHz)},
 		{"Reading every", m.interval.String()},
-	}, m.forecastLines()...)
+	}
+	return slices.Concat(lines, m.panelLines(), m.forecastLines())
 }
 
 func formatPower(watts float64) string {
@@ -505,4 +561,21 @@ func formatPower(watts float64) string {
 		return fmt.Sprintf("%.1f kW", watts/1000)
 	}
 	return fmt.Sprintf("%.0f W", watts)
+}
+
+// loadText is how much of its size the inverter uses, or empty when that is not known.
+func (m model) loadText() string {
+	percent, isKnown := m.loadPercent()
+	if !isKnown {
+		return ""
+	}
+	return fmt.Sprintf("%.0f%% of %.4g kW", percent, m.metrics.InverterRatedW/1000)
+}
+
+func (m model) loadPercent() (percent float64, isKnown bool) {
+	d := m.metrics
+	if !d.Valid["inverter_rated_w"] || !d.Valid["inverter_power_w"] {
+		return 0, false
+	}
+	return math.Abs(d.InverterPowerW) / d.InverterRatedW * 100, true
 }

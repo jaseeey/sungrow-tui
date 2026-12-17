@@ -24,6 +24,7 @@ type Config struct {
 
 	Dashboard Dashboard `yaml:"dashboard"`
 	Forecast  Forecast  `yaml:"forecast"`
+	Panels    Panels    `yaml:"panels"`
 	Daemon    Daemon    `yaml:"daemon"`
 }
 
@@ -79,6 +80,9 @@ func Overlay(a, b Config) Config {
 	}
 	c.Dashboard = c.Dashboard.overlay(b.Dashboard)
 	c.Forecast = c.Forecast.overlay(b.Forecast)
+	if len(b.Panels) > 0 {
+		c.Panels = b.Panels
+	}
 	c.Daemon = c.Daemon.overlay(b.Daemon)
 	return c
 }

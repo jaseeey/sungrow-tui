@@ -27,7 +27,7 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(config.ValidateHost(c), c.Daemon.Validate()); err != nil {
+	if err := errors.Join(config.ValidateHost(c), c.Daemon.Validate(), c.Panels.Validate()); err != nil {
 		return err
 	}
 	if c.Interval > time.Minute {
@@ -44,7 +44,7 @@ func runServe(args []string) error {
 	defer listener.Close()
 	// It connects when it reads, so the inverter may be offline now.
 	client := modbus.NewTCPClient(c.Host, c.Port, c.UnitID, c.Timeout, c.Timeout)
-	d, err := daemon.New(&sungrow.Reader{C: client}, c.Forecast.Location, dir, c.Interval, log)
+	d, err := daemon.New(&sungrow.Reader{C: client}, c.Forecast.Location, c.Panels, dir, c.Interval, log)
 	if err != nil {
 		return err
 	}

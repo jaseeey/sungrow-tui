@@ -7,6 +7,8 @@ package sungrow
 // Input registers.
 const (
 	regSerial          uint16 = 4990 // ASCII, 10 registers
+	regRatedPower      uint16 = 5001 // U16, 0.1 kW
+	regTemperature     uint16 = 5008 // S16, 0.1 °C, inside the inverter
 	regMPPT1Voltage    uint16 = 5011 // U16, 0.1 V
 	regMPPT1Current    uint16 = 5012 // U16, 0.1 A
 	regMPPT2Voltage    uint16 = 5013
@@ -15,12 +17,15 @@ const (
 	regMPPT3Current    uint16 = 5016
 	regPVPower         uint16 = 5017  // U32, 1 W
 	regBatteryPower    uint16 = 5214  // S32, 1 W, positive when discharging; 13022 has no reliable sign
+	regGridFrequency   uint16 = 5242  // U16, 0.01 Hz
 	regBatteryCapacity uint16 = 5639  // U16, 0.01 kWh; 13039 is in Ah for some batteries
 	regPVToday         uint16 = 13002 // U16, 0.1 kWh, like the other daily counters
 	regLoadPower       uint16 = 13008 // S32, 1 W
 	regExportPower     uint16 = 13010 // S32, 1 W, negative when importing
 	regBatteryVoltage  uint16 = 13020 // U16, 0.1 V
 	regBatterySOC      uint16 = 13023 // U16, 0.1 %
+	regBatteryHealth   uint16 = 13024 // U16, 0.1 %
+	regBatteryTemp     uint16 = 13025 // S16, 0.1 °C
 	regDischargeToday  uint16 = 13026
 	regInverterPower   uint16 = 13034 // S32, 1 W
 	regImportToday     uint16 = 13036

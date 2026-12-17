@@ -32,6 +32,8 @@ func TestSetup(t *testing.T) {
 	two := append(one, discover.Inverter{Host: "10.0.0.6", Serial: "A2340000006"})
 	other := []discover.Inverter{{Host: "192.168.1.7", Serial: "A2340000007"}}
 	saved := config.Config{Host: "10.0.0.1", Forecast: config.Forecast{Location: "Old Town"}}
+	withPanels := saved
+	withPanels.Panels = config.Panels{{KW: 10, Tilt: 20, Direction: 45}}
 	for name, c := range map[string]struct {
 		saved     config.Config
 		inverters []discover.Inverter
@@ -43,20 +45,31 @@ func TestSetup(t *testing.T) {
 		"refuse, then type":      {config.Config{}, one, []string{"", "", "", "n", "10.0.0.9", ""}, "host=10.0.0.9"},
 		"none found, then type":  {config.Config{}, nil, []string{"", "", "", "10.0.0.9", ""}, "host=10.0.0.9"},
 		"no answer, then use it": {config.Config{}, nil, []string{"", "", "10.0.0.8", "", "10.0.0.7", "y", ""}, "host=10.0.0.7"},
-		"keep everything":        {saved, nil, []string{"", "", "", ""}, ""},
+		"keep everything":        {saved, nil, []string{"", "", "", "", ""}, ""},
 		"scan another network": {
 			config.Config{}, other, []string{"", "", "8.8.8.0/24", "192.168.0.0/16", "192.168.1.0/24", "", ""}, "host=192.168.1.7",
 		},
 		"find another network": {config.Config{}, other, []string{"", "", "", "", ""}, "host=192.168.1.7"},
-		"scan again":           {saved, one, []string{"", "", "?", "y", ""}, "host=10.0.0.5"},
-		"choose a town":        {saved, nil, []string{"", "", "", "Springfield", "1"}, inIllinois},
-		"a full name":          {saved, nil, []string{"", "", "", "Springfield, Illinois, US", ""}, inIllinois},
-		"guess the town":       {saved, nil, []string{"", "", "", "?", ""}, inMassachusetts},
+		"scan again":           {saved, one, []string{"", "", "?", "y", "", ""}, "host=10.0.0.5"},
+		"choose a town":        {saved, nil, []string{"", "", "", "Springfield", "1", ""}, inIllinois},
+		"a full name":          {saved, nil, []string{"", "", "", "Springfield, Illinois, US", "", ""}, inIllinois},
+		"guess the town":       {saved, nil, []string{"", "", "", "?", "", ""}, inMassachusetts},
 		"a wrong guess, then type": {
-			saved, nil, []string{"", "", "", "?", "n", "Nowhere", "Springfield", "", "Springfield", "2"}, inMassachusetts,
+			saved, nil, []string{"", "", "", "?", "n", "Nowhere", "Springfield", "", "Springfield", "2", ""}, inMassachusetts,
 		},
-		"coordinates": {saved, nil, []string{"", "", "", "1.23, 4.56", ""}, "forecast.location=1.2, 4.6"},
+		"coordinates": {saved, nil, []string{"", "", "", "1.23, 4.56", "", ""}, "forecast.location=1.2, 4.6"},
 		"no forecast": {saved, nil, []string{"", "", "", "-"}, "forecast.location="},
+		"panels": {
+			saved, nil, []string{"", "", "", "", "0", "6600", "10 kW", "up", "North", "steep", "22.5", ""},
+			"panels=10 kW [{10 22.5 0}]",
+		},
+		"panels that face two ways": {
+			saved, nil, []string{"", "", "", "", "10", "nw", "20", "6.6", "90", "0", ""},
+			"panels=10 + 6.6 kW [{10 20 315} {6.6 0 90}]",
+		},
+		"panels that face every way": {saved, nil, []string{"", "", "", "", "19.8", ""}, "panels=19.8 kW [{19.8 0 0}]"},
+		"keep the panels":            {withPanels, nil, []string{"", "", "", "", ""}, ""},
+		"forget the panels":          {withPanels, nil, []string{"", "", "", "", "-"}, "panels= kW []"},
 	} {
 		if got, out, err := answering(c.saved, c.inverters, c.answers...); err != nil || got != c.want {
 			t.Errorf("%s: changes %q, %v, want %q:\n%s", name, got, err, c.want, out)
@@ -154,6 +167,9 @@ func answering(saved config.Config, inverters []discover.Inverter, answers ...st
 	var text []string
 	for _, c := range changes {
 		line := fmt.Sprintf("%s=%v", strings.Join(c.Path, "."), c.Value)
+		if panels, isPanels := c.Value.(config.Panels); isPanels {
+			line += fmt.Sprintf(" %v", []config.PanelGroup(panels))
+		}
 		if c.Comment != nil && *c.Comment != "" {
 			line += " # " + *c.Comment
 		}

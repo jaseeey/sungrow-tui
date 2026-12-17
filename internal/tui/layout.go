@@ -55,6 +55,14 @@ func layoutFor(width, height int) layout {
 	return l
 }
 
+// besideIcon is where the text of a box goes, next to the picture when there is one.
+func (l layout) besideIcon(left int) (textLeft, width int) {
+	if l.hasIcons() {
+		return left + 2 + iconWidth, l.boxWidth - 3 - iconWidth
+	}
+	return left, l.boxWidth
+}
+
 func (l layout) hasIcons() bool {
 	return l.isRoomy() && l.boxWidth >= iconMinBoxWidth
 }

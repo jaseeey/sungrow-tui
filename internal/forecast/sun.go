@@ -24,6 +24,20 @@ func (d Day) SunlightAt(at time.Time) float64 {
 	return valueAt(d.Sunlight, at)
 }
 
+// RatedAt is what the size of the panels should give at a moment of the day in W.
+func (d Day) RatedAt(at time.Time) float64 {
+	return valueAt(d.Rated, at)
+}
+
+// RatedBefore is what the size of the panels should have given in the day by a moment, in kWh.
+func (d Day) RatedBefore(at time.Time) float64 {
+	var total float64
+	for _, p := range d.Rated { // each of which stands for the hour around it
+		total += p.Value / 1000 * min(max(at.Sub(p.At.Add(-30*time.Minute)).Hours(), 0), 1)
+	}
+	return total
+}
+
 // IsRising reports whether the panels should make more soon than they do at a moment.
 func (d Day) IsRising(at time.Time) bool {
 	if len(d.Curve) == 0 {

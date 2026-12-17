@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"sungrow-manager/internal/modbus"
 )
@@ -17,6 +18,8 @@ type fakeInverter struct {
 	holding map[uint16]uint16
 	err     error
 	reads   int
+
+	silentFrom uint16 // a block that is not answered
 }
 
 func (f *fakeInverter) ReadInput(addr, qty uint16) ([]byte, error) {
@@ -33,6 +36,9 @@ func (f *fakeInverter) read(regs map[uint16]uint16, addr, qty uint16) ([]byte, e
 	f.reads++
 	if f.err != nil {
 		return nil, f.err
+	}
+	if addr+1 == f.silentFrom {
+		return nil, errors.New("timeout")
 	}
 	var b []byte
 	for reg := addr + 1; reg <= addr+qty; reg++ {
@@ -80,6 +86,12 @@ func TestReadMetricsDecodesEveryValue(t *testing.T) {
 		{"battery_charge_today_kwh", m.BatteryChargeTodayKWh, 9.8},
 		{"export_today_kwh", m.ExportTodayKWh, 18.3},
 		{"home_today_kwh", m.HomeTodayKWh, 18.6},
+		{"inverter_rated_w", m.InverterRatedW, 15000},
+		{"inverter_temperature_c", m.InverterTemperatureC, 56.6},
+		{"battery_temperature_c", m.BatteryTemperatureC, -2.5},
+		{"battery_health_percent", m.BatteryHealthPercent, 99},
+		{"grid_frequency_hz", m.GridFrequencyHz, 49.95},
+		{"export_limit_w", m.ExportLimitW, 5000},
 	} {
 		if math.Abs(tc.got-tc.want) > 1e-6 || !m.Valid[tc.key] {
 			t.Errorf("%s = %v (valid %v), want %v", tc.key, tc.got, m.Valid[tc.key], tc.want)
@@ -108,6 +120,49 @@ func TestReadMetricsKeepsOtherBlocksWhenOneFails(t *testing.T) {
 	}
 	if m.Valid["battery_power_w"] || !m.Valid["home_load_w"] || len(m.Notes) != 1 {
 		t.Errorf("valid = %v, notes = %v, want home_load_w without battery_power_w, and 1 note", m.Valid, m.Notes)
+	}
+}
+
+func TestExtrasAreOptional(t *testing.T) {
+	f := newFakeInverter()
+	f.input[13024] = 0
+	f.holding[13087] = 0x55
+	delete(f.input, 5001)
+	delete(f.input, 5242)
+	m, err := (&Reader{C: f}).ReadMetrics()
+	if err != nil || len(m.Notes) != 0 {
+		t.Errorf("notes = %v, err = %v, want none", m.Notes, err)
+	}
+	for _, key := range []string{
+		"inverter_rated_w", "inverter_temperature_c", "battery_temperature_c", "battery_health_percent",
+		"grid_frequency_hz", "export_limit_w",
+	} {
+		if m.Valid[key] {
+			t.Errorf("%s should be missing", key)
+		}
+	}
+}
+
+func TestExtrasAreReadNowAndThen(t *testing.T) {
+	f := newFakeInverter()
+	r := &Reader{C: f}
+	if _, err := r.ReadMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	first := f.reads
+	m, err := r.ReadMetrics()
+	if err != nil || f.reads-first != first-3 || !m.Valid["inverter_rated_w"] {
+		t.Errorf("%d reads and then %d, err = %v, want 3 fewer and the size kept", first, f.reads-first, err)
+	}
+	f.input[5008], r.extrasAt = 600, time.Now().Add(-extrasEvery)
+	if m, err := r.ReadMetrics(); err != nil || m.InverterTemperatureC != 60 {
+		t.Errorf("temperature = %v, err = %v after a while, want 60", m.InverterTemperatureC, err)
+	}
+	f.silentFrom, r.extrasAt = 5001, time.Now().Add(-extrasEvery)
+	before := f.reads
+	if m, err := r.ReadMetrics(); err != nil || !m.Valid["pv_power_w"] || f.reads-before != first-2 {
+		t.Errorf("%d reads, err = %v when an extra is not answered, want %d as the rest are skipped",
+			f.reads-before, err, first-2)
 	}
 }
 
@@ -188,7 +243,7 @@ func TestReadMetricsTreatsSentinelsAsMissing(t *testing.T) {
 
 func newFakeInverter() *fakeInverter {
 	f := &fakeInverter{input: map[uint16]uint16{}, holding: map[uint16]uint16{}}
-	for reg := uint16(13008); reg <= 13023; reg++ {
+	for reg := uint16(13008); reg <= 13025; reg++ {
 		f.input[reg] = 0
 	}
 	f.input[5011], f.input[5012] = 4000, 100
@@ -201,6 +256,7 @@ func newFakeInverter() *fakeInverter {
 	f.input[13020] = 5120
 	f.input[13022] = 5000
 	f.input[13023] = 756
+	f.input[13024], f.input[13025] = 990, 0xFFE7
 	f.put32(13034, 3000)
 	for reg := uint16(13026); reg <= 13045; reg++ {
 		if _, isSet := f.input[reg]; !isSet {
@@ -210,6 +266,14 @@ func newFakeInverter() *fakeInverter {
 	f.input[13002] = 412
 	f.input[13026], f.input[13036] = 51, 4
 	f.input[13040], f.input[13045] = 98, 183
+	for reg := uint16(5001); reg <= 5008; reg++ {
+		f.input[reg] = 0
+	}
+	f.input[5001], f.input[5008], f.input[5242] = 150, 566, 4995
+	for reg := uint16(13074); reg <= 13087; reg++ {
+		f.holding[reg] = 0xFFFF
+	}
+	f.holding[13074], f.holding[13087] = 5000, 0xAA
 	return f
 }
 

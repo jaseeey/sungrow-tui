@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/forecast"
 	"sungrow-manager/internal/recording"
 	"sungrow-manager/internal/sungrow"
@@ -65,7 +66,9 @@ type Daemon struct {
 }
 
 // New returns a daemon that records in a folder. There is no forecast when the location is empty.
-func New(inverter Inverter, location, dir string, interval time.Duration, log *slog.Logger) (*Daemon, error) {
+func New(
+	inverter Inverter, location string, panels config.Panels, dir string, interval time.Duration, log *slog.Logger,
+) (*Daemon, error) {
 	store, err := recording.Open(dir)
 	if err != nil {
 		return nil, err
@@ -84,7 +87,7 @@ func New(inverter Inverter, location, dir string, interval time.Duration, log *s
 	if location == "" {
 		d.outlookErr = forecast.ErrOff
 	} else {
-		d.service = forecast.New(location, filepath.Join(dir, forecastFileName))
+		d.service = forecast.New(location, filepath.Join(dir, forecastFileName), panels...)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, predictionsFile)); err == nil {
 		_ = json.Unmarshal(b, &d.predictions) // they are made again when they cannot be read

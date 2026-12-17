@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sungrow-manager/internal/config"
 )
 
 var zone = time.FixedZone("", 9*3600+1800)
@@ -243,6 +245,47 @@ func TestFetchReadsSunlightInKilowattHours(t *testing.T) {
 	}
 }
 
+func TestPanelsAreRatedForTheirSunlight(t *testing.T) {
+	s := service(t)
+	s.panels = config.Panels{{KW: 10, Tilt: 22.5, Direction: 0}, {KW: 5, Tilt: 10, Direction: 270}}
+	asked := fakeWeather(t, s)
+	o, err := s.Refresh(nil)
+	if err != nil || o.PanelsKW != 15 || len(o.Days) != 2 {
+		t.Fatalf("outlook = %+v, %v, want 15 kW and 2 days", o, err)
+	}
+	first, second := (*asked)[1], (*asked)[2]
+	if first.Get("azimuth") != "-180" || second.Get("azimuth") != "90" || second.Get("tilt") != "10" {
+		t.Errorf("asked for %v and %v, want north and west", first, second)
+	}
+	midnight := startOfDay(time.Now().UTC())
+	at := midnight.Add(12 * time.Hour)
+	if got := o.Days[0].RatedAt(at); math.Abs(got-12000) > 1e-6 { // 15 kW at 800 W/m²
+		t.Errorf("rated = %v W at noon, want 12000", got)
+	}
+	if got := o.Days[0].RatedBefore(at.Add(-9 * time.Hour)); math.Abs(got-36) > 1e-6 {
+		t.Errorf("rated = %v kWh by 03:00, want 36", got)
+	}
+}
+
+func TestForecastWorksWithoutThePanels(t *testing.T) {
+	s := service(t)
+	s.panels = config.Panels{{KW: 10}}
+	fakeWeather(t, s)
+	weather := s.weather.forecastURL
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("tilt") {
+			fmt.Fprint(w, `{"hourly":{"time":["2026-03-10T00:00"],"global_tilted_irradiance":[null]}}`)
+			return
+		}
+		http.Redirect(w, r, weather+"?"+r.URL.RawQuery, http.StatusFound)
+	}))
+	defer server.Close()
+	s.weather.forecastURL = server.URL
+	if o, err := s.Refresh(nil); err == nil || len(o.Days) != 2 || len(o.Days[0].Rated) != 0 {
+		t.Errorf("outlook = %+v, %v, want 2 days, nothing rated and an error", o, err)
+	}
+}
+
 func TestSearchListsEachTown(t *testing.T) {
 	s := service(t)
 	fakeWeather(t, s)
@@ -287,12 +330,13 @@ func fakeWeather(t *testing.T, s *Service) *[]url.Values {
 		today := time.Now().UTC()
 		var dates, times []string
 		var codes []int
-		var sun []float64
+		var sun, tilted []float64
 		for d := range 2 {
 			day := today.AddDate(0, 0, d).Format(dateFormat)
 			dates, codes = append(dates, day), append(codes, 63)
 			for h := range 24 {
 				times, sun = append(times, fmt.Sprintf("%sT%02d:00", day, h)), append(sun, 100)
+				tilted = append(tilted, 800)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -304,7 +348,9 @@ func fakeWeather(t *testing.T, s *Service) *[]url.Values {
 				"sunrise":      []string{dates[0] + "T06:10", dates[1] + "T06:11"},
 				"sunset":       []string{dates[0] + "T18:20", "unknown"},
 			},
-			"hourly": map[string]any{"time": times, "shortwave_radiation": sun, "temperature_2m": sun},
+			"hourly": map[string]any{
+				"time": times, "shortwave_radiation": sun, "temperature_2m": sun, "global_tilted_irradiance": tilted,
+			},
 		})
 	})
 	server := httptest.NewServer(mux)

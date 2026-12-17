@@ -32,7 +32,7 @@ network to scan as the address, such as 192.168.1.0/24. The scan needs `--port` 
 
 | Command | Purpose |
 |---|---|
-| `setup` | Find the inverter or a daemon, and set the forecast's town. |
+| `setup` | Find the inverter or a daemon, and set the forecast's town and the size of the panels. |
 | `dash` | Full-screen dashboard with an animated power flow and today's totals. |
 | `serve` | The [daemon](#daemon), which records the inverter for dashboards to use. |
 | `metrics` | One reading as JSON. |
@@ -63,6 +63,10 @@ The dashboard also helps with deciding what to switch on or off:
   battery size, minimum level and backup reserve set in the inverter, and is left out when they cannot be read. It is
   also left out while the battery is told to charge or discharge, but only `--control` can tell.
 
+Larger windows also show how much of its size the inverter uses and how warm it is, and the temperature and health of
+the battery. The details view has these too, with the grid's frequency. They are read every 30 seconds, apart from the
+battery's, and left out when the inverter does not report them.
+
 Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power
 is the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
 larger windows. It is worked out as solar plus battery power minus the inverter's output.
@@ -81,12 +85,12 @@ forecast:
 ```
 
 The estimate compares what the panels have made with the sunlight there was, over up to 14 days, and applies that to the
-forecast. It needs no panel sizes, works after a few hours of sun and improves as the dashboard is used on more days.
-Without a [daemon](#daemon), what the home uses in a day is only learned when the dashboard is open after 8 pm, so there
-is no warning before then. Days when an export limit held the panels back make it read low. The box turns yellow when
-the solar expected tomorrow, or today before solar takes over, is less than the home uses in a day, so the battery may
-not be refilled. It appears when the window has room to the right of the solar box, and the details view always shows
-it.
+forecast. It does not use the panel sizes, works after a few hours of sun and improves as the dashboard is used on more
+days. Without a [daemon](#daemon), what the home uses in a day is only learned when the dashboard is open after 8 pm, so
+there is no warning before then. Days when an export limit held the panels back make it read low. The box turns yellow
+when the solar expected tomorrow, or today before solar takes over, is less than the home uses in a day, so the battery
+may not be refilled. It appears when the window has room to the right of the solar box, and the details view always
+shows it.
 
 The dashboard also follows the sun at that location. From the forecast for each hour it works out when solar should
 start to run the home again, which is later on a dark morning, and the battery warning uses that time. On a day too dark
@@ -100,9 +104,42 @@ The forecast and the current weather are updated every 15 minutes. The weather s
 daylight is like, with the hours around noon counting the most. Rain is shown when it takes up about a quarter of that
 or more.
 
+### Panel efficiency
+
+With the size of your panels, the solar box in larger windows shows how much of it they make, such as 38% of 10 kW.
+The details view shows that too, and how well they are doing: what they make, as a percentage of what their size should
+give in the sunlight there is. `sungrowctl setup` asks for it when there is a location, or you can add each group of
+panels that faces the same way to the config file:
+
+```yaml
+panels:
+  - kw: 6.6
+    tilt: 22.5 # degrees, where 0 is flat
+    direction: 0 # degrees on a compass, where 0 is north and 90 is east
+  - kw: 3.3
+    tilt: 22.5
+    direction: 270
+```
+
+Panels are rated at 25 °C in full sun, so 75 to 90% is normal, and less on a hot day. The sunlight is an estimate by the
+weather service for each hour, so the percentage jumps when clouds pass and can go above 100%. The details view also
+compares the whole day so far, which is better for spotting dirt, shade or a fault. It is left out when there is little
+sun.
+
+When your panels face every way, enter their total size and press Enter at the question about their direction. They then
+count as flat, with a `tilt` of 0, as they get about the same sunlight together, or some 5% less on a typical roof.
+
+When the inverter has nowhere to send more power, because of an export limit or its own size, the solar box says that
+the panels are held back. The percentage for the day still includes that time, so it reads low.
+
+With a [daemon](#daemon), the panels belong in the daemon's config file.
+
+### Where the weather comes from
+
 The weather comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which is free for non-commercial use. A town's
 name is sent to it once to find its position. After that the position, rounded to about 10 km, is sent about every 15
-minutes while the dashboard is open, or around the clock when you run a [daemon](#daemon).
+minutes while the dashboard is open, or around the clock when you run a [daemon](#daemon). With panels set, their tilt
+and direction are sent too.
 
 `setup` can also guess the town from your internet connection, if you ask it to. That shows your internet address to
 [GeoJS](https://www.geojs.io/), and can be well off, especially with a VPN.
@@ -204,6 +241,7 @@ Flags override environment variables, which override the config file.
 | | `SUNGROW_MORNING` | `dashboard.morning` | follows the sun |
 | | `SUNGROW_IMPORT_ALERT_W` | `dashboard.import_alert_w` | `200` |
 | | `SUNGROW_LOCATION` | `forecast.location` | off |
+| | | `panels` | none, see [Panel efficiency](#panel-efficiency) |
 | | `SUNGROW_DAEMON` | `daemon.address` | off |
 | | `SUNGROW_DAEMON_PASSWORD` | `daemon.password` | required by `serve` |
 | | `SUNGROW_DAEMON_LISTEN` | `daemon.listen` | `:8765` |

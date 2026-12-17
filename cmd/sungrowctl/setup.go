@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -135,6 +136,16 @@ func (s setup) ask(saved config.Config) ([]config.Change, error) {
 	if location != saved.Forecast.Location {
 		change := config.Change{Path: []string{"forecast", "location"}, Value: location, Comment: &name}
 		changes = append(changes, change)
+	}
+	if location == "" { // the panels are compared with the sunlight there
+		return changes, nil
+	}
+	panels, err := s.askPanels(saved.Panels)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(panels, saved.Panels) {
+		changes = append(changes, config.Change{Path: []string{"panels"}, Value: panels})
 	}
 	return changes, nil
 }

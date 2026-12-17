@@ -158,7 +158,7 @@ func TestClientExplainsAMissingDaemon(t *testing.T) {
 
 func TestPredictionsSurviveARestart(t *testing.T) {
 	dir, log := t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil))
-	d, err := New(&fakeInverter{}, "", dir, time.Second, log)
+	d, err := New(&fakeInverter{}, "", nil, dir, time.Second, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestPredictionsSurviveARestart(t *testing.T) {
 	if err := d.savePredictions(now); err != nil {
 		t.Fatal(err)
 	}
-	d, err = New(&fakeInverter{}, "", dir, time.Second, log)
+	d, err = New(&fakeInverter{}, "", nil, dir, time.Second, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestReadingsKeepTheirTime(t *testing.T) {
 
 func start(t *testing.T, inverter Inverter, weather forecaster) (*Daemon, *Client) {
 	t.Helper()
-	d, err := New(inverter, "", t.TempDir(), 5*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d, err := New(inverter, "", nil, t.TempDir(), 5*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ future: kept
 		Change{Path: []string{"forecast", "location"}, Value: "39.8, -89.6", Comment: &town})
 	want := Config{Host: "10.0.0.2", Port: 1502, Interval: 5 * time.Second}
 	want.Dashboard.Morning, want.Forecast.Location = "06:30", "39.8, -89.6"
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Errorf("config = %+v, want %+v", c, want)
 	}
 	for _, want := range []string{

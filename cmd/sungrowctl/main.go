@@ -54,7 +54,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `sungrowctl <command> [flags]
 
 Commands:
-  setup		Find the inverter or a daemon, and set the forecast's town
+  setup		Find the inverter or a daemon, and set the forecast's town and the panels
   ping		Read and print device serial
   limit get	Read export limit enable/value
   metrics	Single-shot metrics (JSON)
@@ -215,6 +215,9 @@ func runDash(args []string) error {
 	if _, err := c.Dashboard.MorningTime(); err != nil {
 		return err
 	}
+	if err := c.Panels.Validate(); err != nil {
+		return err
+	}
 	if c.Daemon.Address != "" && !*isDirect && !*canControl && o.host == "" {
 		client := daemon.NewClient(c.Daemon.HostPort(), c.Daemon.Password, c.Timeout)
 		name := "through the daemon at " + c.Daemon.Address
@@ -234,7 +237,7 @@ func runDash(args []string) error {
 		if err != nil {
 			return err
 		}
-		source.Forecast = forecast.New(c.Forecast.Location, path)
+		source.Forecast = forecast.New(c.Forecast.Location, path, c.Panels...)
 	}
 	if !*canControl {
 		return tui.RunDashboard(source, c, nil)

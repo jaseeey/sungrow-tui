@@ -1,7 +1,8 @@
 // Package forecast estimates how much solar energy to expect from the weather forecast.
 //
-// It learns how much the panels make for the sunlight there was, so it needs to know nothing about them. The location
-// is rounded before it is sent anywhere.
+// It learns how much the panels make for the sunlight there was, so it needs to know nothing about them. When it does
+// know their size, it also says what that should give, to compare with what they make. The location is rounded before
+// it is sent anywhere.
 package forecast
 
 import (
@@ -13,6 +14,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"sungrow-manager/internal/config"
 )
 
 // MidnightSlop is how far from midnight the inverter's counters may reset, as its clock may ignore daylight saving.
@@ -49,6 +52,7 @@ type Day struct {
 	Sunlight    []Point // in W/m²
 	Temperature []Point // in °C
 	Curve       []Point // what the panels should make through the day, or empty when that is not known yet
+	Rated       []Point // what the size of the panels should give, in W, or empty when that is not known
 	Use         []Point // what the home should use through the day, or empty when only TypicalUseKWh is known
 	UseKWh      float64
 }
@@ -60,6 +64,7 @@ type Outlook struct {
 	Now           *Current // nil when it is not known
 	Days          []Day
 	HasSolar      bool    // false until the app has seen what the panels make
+	PanelsKW      float64 // the size of the panels, or zero when it is not set
 	TypicalUseKWh float64 // what the home uses in a day, or zero when it is not known yet
 }
 
@@ -124,6 +129,7 @@ type memory struct {
 type Service struct {
 	location string
 	path     string
+	panels   config.Panels
 	weather  weatherClient
 
 	mu        sync.Mutex
@@ -131,9 +137,9 @@ type Service struct {
 	isUnknown bool // the location was not found, so it is not asked for again
 }
 
-// New returns a service that keeps what it learns at path.
-func New(location, path string) *Service {
-	s := &Service{location: location, path: path, weather: newWeatherClient()}
+// New returns a service that keeps what it learns at path. The panels may be left out.
+func New(location, path string, panels ...config.PanelGroup) *Service {
+	s := &Service{location: location, path: path, panels: panels, weather: newWeatherClient()}
 	s.memory = memory{Query: location, Days: map[string]Reading{}}
 	s.recall()
 	return s
@@ -182,7 +188,8 @@ func (s *Service) Refresh(reading *Reading) (Outlook, error) {
 	if reading != nil {
 		s.note(*reading, sky.zone)
 	}
-	return s.outlook(sky, time.Now()), s.save()
+	sky.rated, err = s.weather.rated(*s.memory.Place, s.panels)
+	return s.outlook(sky, time.Now()), errors.Join(err, s.save())
 }
 
 // recall adds what is saved, which another dashboard may have added to. It is learned again when it cannot be read.
@@ -233,7 +240,7 @@ func (s *Service) outlook(sky sky, now time.Time) Outlook {
 			hours += h
 		}
 	}
-	o := Outlook{Place: s.memory.Place.Name, Zone: sky.zone, Now: sky.now, HasSolar: sun >= minSun}
+	o := Outlook{Place: s.memory.Place.Name, Zone: sky.zone, Now: sky.now, HasSolar: sun >= minSun, PanelsKW: s.panels.KW()}
 	if hours > 0 {
 		o.TypicalUseKWh = used / hours * 24
 	}
@@ -248,6 +255,11 @@ func (s *Service) outlook(sky sky, now time.Time) Outlook {
 			from, made = r.At, r.SolarKWh
 		}
 		day.Sunlight, day.Temperature = sky.curve(midnight, 1), sky.temperatures(midnight)
+		for _, p := range sky.rated {
+			if !p.At.Before(midnight) && p.At.Before(midnight.AddDate(0, 0, 1)) {
+				day.Rated = append(day.Rated, p)
+			}
+		}
 		if o.HasSolar {
 			day.SolarKWh = made + solar/sun*sky.sunBetween(from, midnight.AddDate(0, 0, 1))
 			day.Curve = sky.curve(midnight, solar/sun)

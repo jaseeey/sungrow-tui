@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"sungrow-manager/internal/config"
 )
 
 const (
@@ -121,6 +123,7 @@ type sky struct {
 	now   *Current // nil when it is not known
 	days  []Day
 	hours []hour
+	rated []Point // what the size of the panels should give, in W, or nothing when that is not known
 }
 
 type hour struct {
@@ -369,6 +372,49 @@ func (c weatherClient) fetch(p Place) (sky, error) {
 		}
 	}
 	return s, nil
+}
+
+// rated adds up what each group of panels should give through the days, in W, from the sunlight that falls on it.
+func (c weatherClient) rated(p Place, panels config.Panels) ([]Point, error) {
+	var points []Point
+	for _, group := range panels {
+		var reply struct {
+			Offset int `json:"utc_offset_seconds"`
+			Hourly struct {
+				Time []string   `json:"time"`
+				Sun  []*float64 `json:"global_tilted_irradiance"` // W/m², averaged over the hour before
+			} `json:"hourly"`
+		}
+		query := url.Values{
+			"latitude":      {strconv.FormatFloat(p.Latitude, 'f', 1, 64)},
+			"longitude":     {strconv.FormatFloat(p.Longitude, 'f', 1, 64)},
+			"hourly":        {"global_tilted_irradiance"},
+			"tilt":          {strconv.FormatFloat(group.Tilt, 'f', 0, 64)},
+			"azimuth":       {strconv.FormatFloat(group.Direction-180, 'f', 0, 64)}, // which counts from south
+			"forecast_days": {"3"},
+			"timezone":      {"auto"},
+		}
+		if err := c.get(c.forecastURL, query, &reply); err != nil {
+			return nil, err
+		}
+		hourly := reply.Hourly
+		isFirst := points == nil
+		isWhole := len(hourly.Time) > 0 && len(hourly.Time) == len(hourly.Sun) && !slices.Contains(hourly.Sun, nil)
+		if !isWhole || !isFirst && len(hourly.Time) != len(points) {
+			return nil, errors.New("the weather service sent incomplete sunlight for the panels")
+		}
+		for i, text := range hourly.Time {
+			end, err := time.ParseInLocation(timeFormat, text, time.FixedZone("", reply.Offset))
+			if err != nil {
+				return nil, fmt.Errorf("the weather service sent an unknown time: %w", err)
+			}
+			if isFirst {
+				points = append(points, Point{At: end.Add(-30 * time.Minute)})
+			}
+			points[i].Value += *hourly.Sun[i] * group.KW // as panels are rated at 1000 W/m²
+		}
+	}
+	return points, nil
 }
 
 // mostly describes the daylight hours by their typical weather, where the hours around noon count the most. Rain is
