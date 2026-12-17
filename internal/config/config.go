@@ -80,9 +80,7 @@ func Overlay(a, b Config) Config {
 	}
 	c.Dashboard = c.Dashboard.overlay(b.Dashboard)
 	c.Forecast = c.Forecast.overlay(b.Forecast)
-	if len(b.Panels) > 0 {
-		c.Panels = b.Panels
-	}
+	c.Panels = c.Panels.overlay(b.Panels)
 	c.Daemon = c.Daemon.overlay(b.Daemon)
 	return c
 }

@@ -19,6 +19,13 @@ type PanelGroup struct {
 	Direction float64 `yaml:"direction"` // in degrees on a compass, where 0 is north and 90 is east
 }
 
+func (p Panels) overlay(b Panels) Panels {
+	if len(b) > 0 {
+		return b
+	}
+	return p
+}
+
 // Validate checks that every group can exist.
 func (p Panels) Validate() error {
 	for _, g := range p {

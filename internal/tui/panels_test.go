@@ -112,7 +112,8 @@ func TestDetailsShowErrorsInSmallWindows(t *testing.T) {
 	}
 }
 
-// withPanels is a dashboard at noon with 10 kW of panels that should give a power at noon, and half of it in the rest of the day.
+// withPanels is a dashboard at noon with 10 kW of panels that should give a power at noon, and half of it in the rest
+// of the day.
 func withPanels(metrics sungrow.Metrics, ratedW float64) model {
 	m := showing(metrics)
 	now := m.lastUpdate.UTC()

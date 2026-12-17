@@ -13,8 +13,8 @@ const everyWay = -1.0
 
 var compass = []string{"n", "ne", "e", "se", "s", "sw", "w", "nw"}
 
-// askPanels asks for each group of panels that faces the same way. Panels that face every way count as flat ones, as they
-// get about the same sunlight together.
+// askPanels asks for each group of panels that faces the same way. Panels that face every way count as flat ones, as
+// they get about the same sunlight together.
 func (s setup) askPanels(current config.Panels) (config.Panels, error) {
 	s.say("\nWith the size of your solar panels, the dashboard can show how well they are doing. It is optional.")
 	prompt := "Total size of the panels in kW (Enter to skip): "
