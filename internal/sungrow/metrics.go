@@ -12,7 +12,10 @@ import (
 	"sungrow-manager/internal/modbus"
 )
 
-const extrasEvery = 30 * time.Second // as they hardly change
+const (
+	extrasEvery = 30 * time.Second // as they hardly change
+	strayWatts  = 10               // the most solar power that is taken for an error when every string is off
+)
 
 // Metrics is one reading of the inverter. Fields that could not be read stay zero and are absent from Valid, which is
 // keyed by JSON name.
@@ -156,6 +159,19 @@ func (m *Metrics) decodeSolar(b block) {
 		m.PVPowerW = float64(v)
 		m.Valid["pv_power_w"] = true
 	}
+	if m.PVPowerW <= strayWatts && isEveryStringOff(b) {
+		m.PVPowerW = 0 // the inverter keeps reporting about 1 W all night
+	}
+}
+
+// isEveryStringOff reports whether the strings that the inverter has are at 0 V and 0 A.
+func isEveryStringOff(b block) bool {
+	for reg := regMPPT1Voltage; reg <= regMPPT3Current; reg++ {
+		if v := b.u16(reg); v != 0 && v != math.MaxUint16 {
+			return false
+		}
+	}
+	return b.u16(regMPPT1Voltage) == 0
 }
 
 func (m *Metrics) decodeBatteryPower(b block) {

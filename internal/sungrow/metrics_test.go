@@ -166,6 +166,32 @@ func TestExtrasAreReadNowAndThen(t *testing.T) {
 	}
 }
 
+func TestSolarIsZeroWhenEveryStringIsOff(t *testing.T) {
+	const missing = 0xFFFF
+	for _, tc := range []struct {
+		name    string
+		strings [6]uint16 // volts and amps of each, in tenths
+		pv      int32
+		want    float64
+	}{
+		{"night", [6]uint16{}, 1, 0},
+		{"night without a third string", [6]uint16{4: missing, 5: missing}, 1, 0},
+		{"dawn with volts but no amps", [6]uint16{2: 1800}, 1, 1},
+		{"strings not reported", [6]uint16{missing, missing, missing, missing, missing, missing}, 1, 1},
+		{"power from a string not read", [6]uint16{}, 3000, 3000},
+	} {
+		f := newFakeInverter()
+		for i, v := range tc.strings {
+			f.input[5011+uint16(i)] = v
+		}
+		f.put32(5017, tc.pv)
+		m, err := (&Reader{C: f}).ReadMetrics()
+		if err != nil || m.PVPowerW != tc.want || !m.Valid["pv_power_w"] {
+			t.Errorf("%s: solar = %v, want %v, err = %v", tc.name, m.PVPowerW, tc.want, err)
+		}
+	}
+}
+
 func TestInverterLoss(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
