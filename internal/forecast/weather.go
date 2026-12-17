@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	"sungrow-manager/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/config"
 )
 
 const (

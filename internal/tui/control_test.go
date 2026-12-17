@@ -8,8 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/control"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/control"
 )
 
 type start struct {

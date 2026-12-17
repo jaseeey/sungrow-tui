@@ -9,7 +9,7 @@ import (
 	"math"
 	"time"
 
-	"sungrow-manager/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
 )
 
 const (

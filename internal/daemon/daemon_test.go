@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 const password = "correct-horse-battery"

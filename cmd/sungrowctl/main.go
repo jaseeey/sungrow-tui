@@ -11,16 +11,16 @@ import (
 	"strings"
 	"time"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/control"
-	"sungrow-manager/internal/daemon"
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/logging"
-	"sungrow-manager/internal/modbus"
-	"sungrow-manager/internal/output"
-	"sungrow-manager/internal/poller"
-	"sungrow-manager/internal/sungrow"
-	"sungrow-manager/internal/tui"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/control"
+	"github.com/jaseeey/sungrow-tui/internal/daemon"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/logging"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/output"
+	"github.com/jaseeey/sungrow-tui/internal/poller"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/tui"
 )
 
 const mostRegisters = 125 // in one Modbus request
@@ -283,7 +283,7 @@ func commonFlags(fs *flag.FlagSet) *options {
 		fmt.Sprintf("Polling interval for watch, dash and serve (default %v)", defaults.Interval))
 	fs.StringVar(&o.output, "o", "", "Output format: json|table")
 	fs.BoolVar(&o.isVerbose, "v", false, "Verbose logging")
-	fs.StringVar(&o.configPath, "config", "", "Config file path (~/.config/sungrow-manager/config.yaml if unset)")
+	fs.StringVar(&o.configPath, "config", "", "Config file path (~/.config/sungrow-tui/config.yaml if unset)")
 	return &o
 }
 

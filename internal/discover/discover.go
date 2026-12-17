@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"sungrow-manager/internal/modbus"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 const (

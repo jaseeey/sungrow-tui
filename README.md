@@ -1,4 +1,4 @@
-# Sungrow Manager
+# sungrow-tui
 
 A terminal dashboard for Sungrow hybrid inverters. It reads the inverter directly over your local network, so it needs
 no iSolarCloud account and updates every 2 seconds.
@@ -40,8 +40,8 @@ This is an independent project, not made or supported by Sungrow.
 ## Install
 
 ```bash
-git clone https://gitlab.com/jaseeey/sungrow-manager.git
-cd sungrow-manager
+git clone https://github.com/jaseeey/sungrow-tui.git
+cd sungrow-tui
 go build ./cmd/sungrowctl
 ```
 
@@ -99,8 +99,8 @@ To update, run this in the folder you cloned, and install the program again if y
 git pull && go build ./cmd/sungrowctl
 ```
 
-To remove it, delete that folder, `/usr/local/bin/sungrowctl`, the settings in `~/.config/sungrow-manager` and, on
-Linux, what the forecast learned in `~/.cache/sungrow-manager`. If you ran a daemon, see [where its recordings
+To remove it, delete that folder, `/usr/local/bin/sungrowctl`, the settings in `~/.config/sungrow-tui` and, on
+Linux, what the forecast learned in `~/.cache/sungrow-tui`. If you ran a daemon, see [where its recordings
 are](#keeping-it-running).
 
 ## Commands
@@ -215,21 +215,21 @@ daemon. To connect straight to the inverter instead, use `dash --host` with the 
 ### Keeping it running
 
 To keep the daemon running on a Linux server with systemd 250 or later, use the
-[service file](docs/sungrow-manager.service). Run these in the folder you cloned:
+[service file](docs/sungrow-tui.service). Run these in the folder you cloned:
 
 ```bash
 sudo install sungrowctl /usr/local/bin/
-sudo sungrowctl setup --config /etc/sungrow-manager/config.yaml
-sudo install -m 644 docs/sungrow-manager.service /etc/systemd/system/
-sudo systemctl enable --now sungrow-manager
+sudo sungrowctl setup --config /etc/sungrow-tui/config.yaml
+sudo install -m 644 docs/sungrow-tui.service /etc/systemd/system/
+sudo systemctl enable --now sungrow-tui
 ```
 
 To open the dashboard on the server, run `sungrowctl setup` as yourself, answer `n` to running the daemon and enter
-`localhost` with the password. After an update, run `sudo systemctl restart sungrow-manager`. This service file has not
+`localhost` with the password. After an update, run `sudo systemctl restart sungrow-tui`. This service file has not
 been tested on a server yet.
 
-Messages are in `journalctl -u sungrow-manager` and recordings in `/var/lib/sungrow-manager`, or in
-`~/.local/state/sungrow-manager` without the service file. They take about 30 MB a year.
+Messages are in `journalctl -u sungrow-tui` and recordings in `/var/lib/sungrow-tui`, or in
+`~/.local/state/sungrow-tui` without the service file. They take about 30 MB a year.
 
 ### What it learns
 
@@ -282,7 +282,7 @@ Flags override environment variables, which override the config file.
 | | `SUNGROW_DAEMON_LISTEN` | `daemon.listen` | `:8765` |
 | | `SUNGROW_DAEMON_DATA` | `daemon.data` | see [Daemon](#keeping-it-running) |
 
-The config file is `~/.config/sungrow-manager/config.yaml`, or under `$XDG_CONFIG_HOME` when that is set:
+The config file is `~/.config/sungrow-tui/config.yaml`, or under `$XDG_CONFIG_HOME` when that is set:
 
 ```yaml
 host: 192.168.1.100

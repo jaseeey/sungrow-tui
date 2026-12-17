@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/recording"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/recording"
 )
 
 var (

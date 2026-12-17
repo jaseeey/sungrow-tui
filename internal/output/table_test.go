@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 func TestRenderMetricsRowMarksMissingValues(t *testing.T) {

@@ -135,13 +135,13 @@ func findConfigPath(provided string) string {
 		return provided
 	}
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		p := filepath.Join(xdg, "sungrow-manager", "config.yaml")
+		p := filepath.Join(xdg, "sungrow-tui", "config.yaml")
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		p := filepath.Join(home, ".config", "sungrow-manager", "config.yaml")
+		p := filepath.Join(home, ".config", "sungrow-tui", "config.yaml")
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}

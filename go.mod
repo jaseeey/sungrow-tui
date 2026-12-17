@@ -1,4 +1,4 @@
-module sungrow-manager
+module github.com/jaseeey/sungrow-tui
 
 go 1.24.0
 

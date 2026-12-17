@@ -5,7 +5,7 @@ import (
 	"io"
 	"time"
 
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 const rowFormat = "%-25s  %7s  %7s  %9s  %6s  %7s  %7s\n"

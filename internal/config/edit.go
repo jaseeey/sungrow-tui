@@ -34,7 +34,7 @@ func EditPath(provided string) (string, error) {
 		}
 		dir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "sungrow-manager", "config.yaml"), nil
+	return filepath.Join(dir, "sungrow-tui", "config.yaml"), nil
 }
 
 // Edit changes settings in the config file, creating it when needed and keeping its other settings and comments.

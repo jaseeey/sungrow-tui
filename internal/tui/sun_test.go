@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"sungrow-manager/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 )
 
 func TestSolarReturnsWithTheSun(t *testing.T) {

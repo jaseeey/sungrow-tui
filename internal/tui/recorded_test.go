@@ -9,9 +9,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/recording"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/recording"
 )
 
 type fakeRecorder struct {

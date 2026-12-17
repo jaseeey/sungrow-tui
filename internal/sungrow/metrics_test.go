@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"sungrow-manager/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
 )
 
 // fakeInverter serves registers keyed by their documented 1-based number.

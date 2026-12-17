@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/daemon"
-	"sungrow-manager/internal/modbus"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/daemon"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 func runServe(args []string) error {

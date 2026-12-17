@@ -82,11 +82,11 @@ func (d Daemon) DataPath() (string, error) {
 		return dir, nil
 	}
 	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-		return filepath.Join(dir, "sungrow-manager"), nil
+		return filepath.Join(dir, "sungrow-tui"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "state", "sungrow-manager"), nil
+	return filepath.Join(home, ".local", "state", "sungrow-tui"), nil
 }

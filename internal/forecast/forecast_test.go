@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"sungrow-manager/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/config"
 )
 
 var zone = time.FixedZone("", 9*3600+1800)

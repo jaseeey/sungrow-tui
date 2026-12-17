@@ -9,8 +9,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 )
 
 type fakeForecaster struct{ readings []*forecast.Reading }

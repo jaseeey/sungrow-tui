@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"sungrow-manager/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/config"
 )
 
 // MidnightSlop is how far from midnight the inverter's counters may reset, as its clock may ignore daylight saving.
@@ -152,7 +152,7 @@ func MemoryPath(host string, port int, unitID uint8) (string, error) {
 		return "", err
 	}
 	name := fmt.Sprintf("forecast-%s-%d-%d.json", url.PathEscape(host), port, unitID)
-	return filepath.Join(dir, "sungrow-manager", name), nil
+	return filepath.Join(dir, "sungrow-tui", name), nil
 }
 
 // Places lists the towns that a location may stand for, with the likeliest first.

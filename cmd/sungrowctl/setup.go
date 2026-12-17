@@ -14,10 +14,10 @@ import (
 	"strings"
 	"unicode"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/daemon"
-	"sungrow-manager/internal/discover"
-	"sungrow-manager/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/daemon"
+	"github.com/jaseeey/sungrow-tui/internal/discover"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 )
 
 const mostChoices = 10
@@ -47,7 +47,7 @@ func runSetup(args []string) error {
 	defaults := config.Default()
 	port := fs.Int("port", 0, fmt.Sprintf("Modbus TCP port to look for and save (default %d)", defaults.Port))
 	unit := fs.Int("unit", 0, fmt.Sprintf("Modbus unit-id to look for and save (default %d)", defaults.UnitID))
-	configPath := fs.String("config", "", "Config file path (~/.config/sungrow-manager/config.yaml if unset)")
+	configPath := fs.String("config", "", "Config file path (~/.config/sungrow-tui/config.yaml if unset)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

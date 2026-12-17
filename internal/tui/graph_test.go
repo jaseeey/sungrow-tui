@@ -11,7 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"sungrow-manager/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/config"
 )
 
 var noon = time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)

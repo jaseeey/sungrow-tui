@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"sungrow-manager/internal/modbus"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 // Registers, numbered from 1 as in Sungrow's Communication Protocol of Residential Hybrid Inverter, V1.1.17.
@@ -144,7 +144,7 @@ func SessionPath(host string, port int, unitID uint8) (string, error) {
 		return "", err
 	}
 	name := fmt.Sprintf("session-%s-%d-%d.json", url.PathEscape(host), port, unitID)
-	return filepath.Join(dir, "sungrow-manager", name), nil
+	return filepath.Join(dir, "sungrow-tui", name), nil
 }
 
 // Start begins a session. It refuses while anything else controls the battery, and undoes a start that did not take.

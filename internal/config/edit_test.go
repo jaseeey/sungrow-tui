@@ -130,8 +130,8 @@ func TestEditPath(t *testing.T) {
 	home, xdg := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	inXDG := filepath.Join(xdg, "sungrow-manager", "config.yaml")
-	inHome := filepath.Join(home, ".config", "sungrow-manager", "config.yaml")
+	inXDG := filepath.Join(xdg, "sungrow-tui", "config.yaml")
+	inHome := filepath.Join(home, ".config", "sungrow-tui", "config.yaml")
 	if got, _ := EditPath(""); got != inXDG {
 		t.Errorf("new file = %q, want %q", got, inXDG)
 	}

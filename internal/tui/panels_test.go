@@ -8,8 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 func TestPanelsAreComparedWithTheSunlight(t *testing.T) {

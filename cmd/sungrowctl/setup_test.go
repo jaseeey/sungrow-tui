@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/discover"
-	"sungrow-manager/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/discover"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 )
 
 const (

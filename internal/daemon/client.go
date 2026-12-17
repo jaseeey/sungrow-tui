@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode"
 
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/recording"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/recording"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 const mostBytes = 16 << 20

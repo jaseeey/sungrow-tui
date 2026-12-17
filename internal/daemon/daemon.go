@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"sungrow-manager/internal/config"
-	"sungrow-manager/internal/forecast"
-	"sungrow-manager/internal/recording"
-	"sungrow-manager/internal/sungrow"
+	"github.com/jaseeey/sungrow-tui/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/recording"
+	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
 
 const (

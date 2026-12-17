@@ -8,7 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"sungrow-manager/internal/control"
+	"github.com/jaseeey/sungrow-tui/internal/control"
 )
 
 const (

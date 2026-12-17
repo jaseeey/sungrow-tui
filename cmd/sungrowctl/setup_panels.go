@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"sungrow-manager/internal/config"
+	"github.com/jaseeey/sungrow-tui/internal/config"
 )
 
 const everyWay = -1.0

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"sungrow-manager/internal/modbus"
+	"github.com/jaseeey/sungrow-tui/internal/modbus"
 )
 
 // Battery is what the inverter knows about the battery that rarely changes.

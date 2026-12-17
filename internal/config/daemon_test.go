@@ -20,8 +20,8 @@ func TestDaemonSettings(t *testing.T) {
 	if err != nil || c.Daemon != want {
 		t.Errorf("daemon = %+v, %v, want %+v", c.Daemon, err, want)
 	}
-	if dir, _ := c.Daemon.DataPath(); dir != "/state/sungrow-manager" {
-		t.Errorf("DataPath() = %q, want /state/sungrow-manager", dir)
+	if dir, _ := c.Daemon.DataPath(); dir != "/state/sungrow-tui" {
+		t.Errorf("DataPath() = %q, want /state/sungrow-tui", dir)
 	}
 	if err := c.Daemon.Validate(); err != nil {
 		t.Error(err)
