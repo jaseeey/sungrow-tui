@@ -1,39 +1,114 @@
 # Sungrow Manager
 
-A terminal app for Sungrow hybrid inverters. It reads the inverter directly over your local network using Modbus TCP,
-with no iSolarCloud account needed, and shows solar, home, battery and grid power. It only reads, unless you turn on
-[battery control](#battery-control).
+A terminal dashboard for Sungrow hybrid inverters. It reads the inverter directly over your local network, so it needs
+no iSolarCloud account and updates every 2 seconds.
 
-It is written for an SH15T with an SBH battery. Register numbers follow the community [SHx register
-map](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant) and solar, home, grid and battery discharge
-readings have been checked against a real SH15T.
+- Live solar, home, battery and grid power, with today's totals and a graph.
+- Hints for deciding what to switch on: spare solar, how long the battery will last, and a warning when you draw from
+  the grid.
+- An optional [solar forecast](#solar-forecast) for today and tomorrow.
+- An optional [daemon](#daemon) that records around the clock.
+- Optional [battery control](#battery-control). Without it, the app only reads.
 
-## Getting started
+This is an independent project, not made or supported by Sungrow.
 
-You need Go 1.24 or later, and Modbus TCP reachable on the inverter (port 502).
+## Contents
+
+- [What you need](#what-you-need)
+- [Install](#install)
+- [First run](#first-run)
+- [When something does not work](#when-something-does-not-work)
+- [Update or remove](#update-or-remove)
+- [Commands](#commands)
+- [Dashboard](#dashboard)
+- [Solar forecast](#solar-forecast)
+- [Daemon](#daemon)
+- [Battery control](#battery-control)
+- [Configuration](#configuration)
+- [Privacy](#privacy)
+- [Development](#development)
+- [Licence](#licence)
+
+## What you need
+
+- **A Sungrow hybrid inverter on your network, with Modbus TCP reachable on port 502.** The app is written for an SH15T
+  with an SBH battery, and its readings have been checked against one. Other SH models share many of the same registers
+  but have not been tested.
+- **[Go](https://go.dev/dl/) 1.24 or later** and Git, to build it.
+- **Linux.** It also builds for macOS and Windows, but has not been tested there.
+
+## Install
 
 ```bash
+git clone https://gitlab.com/jaseeey/sungrow-manager.git
+cd sungrow-manager
 go build ./cmd/sungrowctl
-./sungrowctl setup
-./sungrowctl dash
 ```
 
-`setup` asks whether you use a [daemon](#daemon), for the inverter's address, or scans your network for it, and for a
-town for the [solar forecast](#solar-forecast). It can be run again to change them, and keeps the rest of the config
-file. To try the dashboard without it, use `dash --host 192.168.1.100`.
+This makes a single program, `sungrowctl`, in that folder. To run it from anywhere on Linux or macOS, install it:
 
-The scan asks each address on your private networks for a Sungrow serial number and changes nothing. When there is no
-inverter on this computer's network, it looks for a router in each 192.168.x.0 network and scans those that have one. Of
-a network with more than about 1,000 addresses, only the 256 around this computer are scanned. You can also type a
-network to scan as the address, such as 192.168.1.0/24. The scan needs `--port` or `--unit` when those are not 502 and
-1. Reserve the inverter's address in your router, or it may change later.
+```bash
+sudo install sungrowctl /usr/local/bin/
+```
+
+Without that step, type `./sungrowctl` in the folder wherever this page says `sungrowctl`.
+
+## First run
+
+```bash
+sungrowctl setup
+sungrowctl dash
+```
+
+`setup` asks a few questions, and Enter is a good answer to most of them:
+
+1. Whether you use a [daemon](#daemon). You do not need one to start.
+2. Your inverter's address. Leave it empty to scan your network for it.
+3. Your town, for the [solar forecast](#solar-forecast). You can skip it.
+4. The size of your solar panels, when you gave a town. You can skip this too.
+
+Run it again whenever you want to change something. Reserve the inverter's address in your router, or it may change
+later.
+
+In the dashboard, `d` shows the details and `q` quits. [More about the dashboard](#dashboard).
+
+To try it without running `setup`, give the address yourself:
+
+```bash
+sungrowctl dash --host 192.168.1.100
+```
+
+## When something does not work
+
+| Problem | What to try |
+|---|---|
+| The scan finds nothing | Look up the inverter's address in your router and enter that, or enter the network to scan, such as `192.168.1.0/24`. Add `--port` or `--unit` when yours are not 502 and 1. |
+| `cannot connect to inverter` | Check the address with `sungrowctl ping --host 192.168.1.100`, which shows the serial number. Modbus TCP may be turned off, or a firewall may be in the way. |
+| Readings drop out now and then | Other programs, such as Home Assistant, may be connected too. With several dashboards, use a [daemon](#daemon), which needs only one connection. |
+| Some figures show `—` | The inverter did not report them, which other models may not. |
+| A list instead of the power flow | Make the window at least 77×23. |
+
+The scan only looks for a Sungrow serial number and changes nothing. On a network with more than about 1,000 addresses,
+it covers the 256 around this computer.
+
+## Update or remove
+
+To update, run this in the folder you cloned, and install the program again if you did before. Restart any daemon too:
+
+```bash
+git pull && go build ./cmd/sungrowctl
+```
+
+To remove it, delete that folder, `/usr/local/bin/sungrowctl`, the settings in `~/.config/sungrow-manager` and, on
+Linux, what the forecast learned in `~/.cache/sungrow-manager`. If you ran a daemon, see [where its recordings
+are](#keeping-it-running).
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
 | `setup` | Find the inverter or a daemon, and set the forecast's town and the size of the panels. |
-| `dash` | Full-screen dashboard with an animated power flow and today's totals. |
+| `dash` | The [dashboard](#dashboard). |
 | `serve` | The [daemon](#daemon), which records the inverter for dashboards to use. |
 | `metrics` | One reading as JSON. |
 | `watch` | A reading every interval, as JSON lines or a table with `-o table`. |
@@ -41,75 +116,61 @@ network to scan as the address, such as 192.168.1.0/24. The scan needs `--port` 
 | `limit get` | The export limit and whether it is enabled. |
 | `probe` | Raw register values, for example `probe --type input --start 5011 --count 8`. |
 
-In the dashboard, `a` pauses the animation, `d` switches between the flow and the string, battery and inverter details,
-`r` refreshes and `q` quits. The flow needs a terminal of at least 77×23 and grows with the window; smaller ones show a
-list instead. Windows of 35 rows or more also show a rolling graph of the last 10 minutes, or of the last 60 readings
-when the interval is longer than 10 seconds. It is not saved when you quit, unless you use a [daemon](#daemon).
+Add `-h` to a command to see its options.
 
-In larger windows each box also has a picture. The battery's fills to its level, and the sun twinkles while there is
-solar power.
+## Dashboard
 
-Each arrow has the colour of the source it stands for. The inverter only reports totals, so this is an estimate: solar
-serves the home first, then the battery, then the grid, and the battery serves the home before the grid.
+`sungrowctl dash` opens it. These keys work in it:
 
-The dashboard also helps with deciding what to switch on or off:
+| Key | Action |
+|---|---|
+| `d` | Switch between the power flow and the details of the strings, battery and inverter. |
+| `g` | Change how far back the graph goes. Needs a [daemon](#daemon). |
+| `a` | Pause the animation. |
+| `r` | Refresh now. |
+| `q` | Quit. |
 
-- **Spare solar** is the solar power the home is not using, so it is being exported or charging the battery. The bar is
-  its share of the solar power. If an export limit is holding the panels back, there is more than it shows.
-- **The grid box turns red** when at least 200 W has come from the grid for 30 seconds. Charging the battery from the
-  grid does not count.
+With `--control` there are [more keys](#battery-control) to charge and discharge the battery.
+
+The power flow needs a terminal of at least 77×23; smaller ones show a list. Larger windows add a graph of the last 10
+minutes (from 35 rows), pictures, and the load, temperature and battery health.
+
+### What the figures mean
+
+- **Arrows** have the colour of the source they stand for. The inverter only reports totals, so this is an estimate:
+  solar serves the home first, then the battery, then the grid.
+- **Spare solar** is what the home is not using, so it is being exported or charging the battery. There may be more when
+  an export limit holds the panels back.
+- **The grid box turns red** when at least 200 W has come from the grid for 30 seconds, unless it charges the battery.
 - **The battery box shows how long the battery will last** at its average use over the last 2 minutes. It turns yellow
-  when that is before solar can run the home again, unless solar can still make up for it today. The estimate uses the
-  battery size, minimum level and backup reserve set in the inverter, and is left out when they cannot be read. It is
-  also left out while the battery is told to charge or discharge, but only `--control` can tell.
-
-Larger windows also show how much of its size the inverter uses and how warm it is, and the temperature and health of
-the battery. The details view has these too, with the grid's frequency. They are read every 30 seconds, apart from the
-battery's, and left out when the inverter does not report them.
-
-Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power
-is the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
-larger windows. It is worked out as solar plus battery power minus the inverter's output.
-
-Grid power is positive when importing and battery power is positive when discharging. Values that could not be read show
-as `—`, or `null` in JSON.
+  when that is before solar can run the home again.
+- **Today's home use** includes conversion losses, and the home's power does not. The inverter's loss is shown
+  separately.
+- **Signs**: grid power is positive when importing and battery power when discharging. A value that could not be read is
+  `—`, or `null` in JSON.
 
 ## Solar forecast
 
 Set a location to see how much solar energy to expect today and tomorrow. It is off by default. `sungrowctl setup` lists
-the towns to choose from and saves the position of yours, or you can add it to the config file:
+the towns to choose from and saves the position of yours, or you can add it to the [config file](#configuration):
 
 ```yaml
 forecast:
   location: Springfield, Illinois # a town with its state or country, or a latitude and longitude such as 39.8, -89.6
 ```
 
-The estimate compares what the panels have made with the sunlight there was, over up to 14 days, and applies that to the
-forecast. It does not use the panel sizes, works after a few hours of sun and improves as the dashboard is used on more
-days. Without a [daemon](#daemon), what the home uses in a day is only learned when the dashboard is open after 8 pm, so
-there is no warning before then. Days when an export limit held the panels back make it read low. The box turns yellow
-when the solar expected tomorrow, or today before solar takes over, is less than the home uses in a day, so the battery
-may not be refilled. It appears when the window has room to the right of the solar box, and the details view always
-shows it.
+The estimate compares what your panels have made with the sunlight there was, so it needs a few hours of sun first and
+improves over the following days. The forecast box turns yellow when the solar expected is less than the home uses in a
+day. Without a [daemon](#daemon), what the home uses is only learned while the dashboard is open after 8 pm.
 
-The dashboard also follows the sun at that location. From the forecast for each hour it works out when solar should
-start to run the home again, which is later on a dark morning, and the battery warning uses that time. On a day too dark
-for that it uses the brightest part of the day. Until it has learned what the panels make and the home uses, it assumes
-an hour after sunrise. In the afternoon it compares what the panels really make with what the home uses, averaged over
-about half an hour so that a passing cloud does not count as sunset. The solar box shows when solar is ramping up or
-down, and when the sun rises. Without a location the battery has to last until 07:00, or until `dashboard.morning` when
-that is set.
-
-The forecast and the current weather are updated every 15 minutes. The weather shown for a day is what most of its
-daylight is like, with the hours around noon counting the most. Rain is shown when it takes up about a quarter of that
-or more.
+The dashboard also uses the forecast to work out when solar will run the home again. Without a location it assumes
+07:00, or `dashboard.morning` when that is set. The weather is updated every 15 minutes.
 
 ### Panel efficiency
 
-With the size of your panels, the solar box in larger windows shows how much of it they make, such as 38% of 10 kW.
-The details view shows that too, and how well they are doing: what they make, as a percentage of what their size should
-give in the sunlight there is. `sungrowctl setup` asks for it when there is a location, or you can add each group of
-panels that faces the same way to the config file:
+With the size of your panels, the dashboard shows how much of it they make, such as 38% of 10 kW. The details view also
+compares what they make with what they should give in the sunlight there is. `setup` asks for the size, or you can add
+each group of panels that faces the same way to the config file, which is the daemon's when you run one:
 
 ```yaml
 panels:
@@ -121,38 +182,25 @@ panels:
     direction: 270
 ```
 
-Panels are rated at 25 °C in full sun, so 75 to 90% is normal, and less on a hot day. The sunlight is an estimate by the
-weather service for each hour, so the percentage jumps when clouds pass and can go above 100%. The details view also
-compares the whole day so far, which is better for spotting dirt, shade or a fault. It is left out when there is little
-sun.
+75 to 90% is normal, and less on a hot day. The sunlight is an estimate, so the percentage jumps when clouds pass; the
+one for the whole day is better for spotting dirt, shade or a fault. It reads low when an export limit or the inverter's
+size holds the panels back.
 
-When your panels face every way, enter their total size and press Enter at the question about their direction. They then
-count as flat, with a `tilt` of 0, as they get about the same sunlight together, or some 5% less on a typical roof.
-
-When the inverter has nowhere to send more power, because of an export limit or its own size, the solar box says that
-the panels are held back. The percentage for the day still includes that time, so it reads low.
-
-With a [daemon](#daemon), the panels belong in the daemon's config file.
+When your panels face every way, enter their total size and press Enter at the question about their direction.
 
 ### Where the weather comes from
 
-The weather comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which is free for non-commercial use. A town's
-name is sent to it once to find its position. After that the position, rounded to about 10 km, is sent about every 15
-minutes while the dashboard is open, or around the clock when you run a [daemon](#daemon). With panels set, their tilt
-and direction are sent too.
+The weather comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which is free for non-commercial use. It is
+sent your town's name once. After that it gets your position, rounded to about 10 km, and the tilt and direction of any
+panels, every 15 minutes while the dashboard or daemon runs.
 
-`setup` can also guess the town from your internet connection, if you ask it to. That shows your internet address to
-[GeoJS](https://www.geojs.io/), and can be well off, especially with a VPN.
+`setup` can also guess your town, if you ask it to. That shows your internet address to [GeoJS](https://www.geojs.io/).
 
 ## Daemon
 
 A daemon reads the inverter around the clock on a computer that is always on, such as a home server. It is optional, and
-only reads. With one:
-
-- The dashboard's graph starts with what happened before you opened it, and `g` switches it between the last 10 minutes,
-  hour, day and week.
-- Any number of dashboards can be open, as only the daemon connects to the inverter.
-- The forecast learns from the whole day instead of only while a dashboard is open.
+only reads. With one, the graph can also show the last hour, day and week, several dashboards can be open at once, and
+the forecast learns from the whole day.
 
 Run `sungrowctl setup` on the server and answer `y` to running the daemon on this computer. It creates a password and
 shows it. Then start it:
@@ -162,14 +210,12 @@ sungrowctl serve
 ```
 
 Run `setup` on your other computers and enter the server's address and that password. `dash` then goes through the
-daemon, and says so in its title. When the daemon cannot be reached the dashboard says that too, and does not switch to
-the inverter by itself. `dash --direct` connects straight to the inverter, and so do `--host` and `--control`. On a
-computer that uses a daemon elsewhere, `setup` does not ask for the inverter's address, so add `--host` to these.
+daemon. To connect straight to the inverter instead, use `dash --host` with the inverter's address.
 
-The daemon has to read at least once a minute, so `serve` refuses a longer `interval`.
+### Keeping it running
 
 To keep the daemon running on a Linux server with systemd 250 or later, use the
-[service file](docs/sungrow-manager.service):
+[service file](docs/sungrow-manager.service). Run these in the folder you cloned:
 
 ```bash
 sudo install sungrowctl /usr/local/bin/
@@ -178,30 +224,23 @@ sudo install -m 644 docs/sungrow-manager.service /etc/systemd/system/
 sudo systemctl enable --now sungrow-manager
 ```
 
-That config file belongs to root. To open the dashboard on the server, run `sungrowctl setup` as yourself, answer `n` to
-running the daemon and enter `localhost` with the password.
+To open the dashboard on the server, run `sungrowctl setup` as yourself, answer `n` to running the daemon and enter
+`localhost` with the password. After an update, run `sudo systemctl restart sungrow-manager`. This service file has not
+been tested on a server yet.
 
-Its messages are in `journalctl -u sungrow-manager`, and its recordings in `/var/lib/sungrow-manager`. Without the
-service file they are in `~/.local/state/sungrow-manager`. Averages over five minutes are kept for good as JSON lines,
-with a file for each month, which takes about 30 MB a year.
+Messages are in `journalctl -u sungrow-manager` and recordings in `/var/lib/sungrow-manager`, or in
+`~/.local/state/sungrow-manager` without the service file. They take about 30 MB a year.
 
 ### What it learns
 
-From the last four weeks, the daemon works out:
-
-- what the home uses at each hour, with weekdays and weekends apart, and how much more it uses in hot and cold weather
-- what the panels make of the sunlight at each hour, which covers shade and the way the roof faces
-- how far its forecasts for the next day were off, for each kind of weather, and corrects the next ones for that
-
-The solar estimate starts after a few hours of sun and the home's use after the first full day. Both get better over the
-first weeks, and the correction needs several evenings with a forecast. Until then the dashboard says that it is
-learning.
+From the last four weeks, the daemon works out what the home uses at each hour, what the panels make of the sunlight,
+including shade, and how far off its forecasts were. The first estimates come within a day or so, and get better over the
+first weeks.
 
 ### Access
 
 The password keeps other devices on your network from reading your energy data. It is sent unencrypted, so use the
-daemon on a network you trust or through a VPN, and do not open its port to the internet. The config file holds the
-password, so `setup` makes it readable only by you.
+daemon on a network you trust or through a VPN, and do not open its port to the internet.
 
 ## Battery control
 
@@ -213,18 +252,14 @@ password, so `setup` makes it readable only by you.
 | `s` | Stop, and return to self-consumption. |
 
 The power is the battery's, not the grid's: discharging at 5 kW while the home uses 2 kW exports about 3 kW. The
-inverter's own battery level, power and export limits still apply.
+inverter's own limits still apply.
 
-The dashboard has to stay open, as the inverter has no timer. Quitting stops the session first. If the app or connection
-is lost, the inverter should return to self-consumption within a minute, using the timeout of its external EMS mode.
+Keep the dashboard open, as the inverter has no timer. Quitting stops the session, and if the app or connection is lost,
+the inverter should return to self-consumption within a minute. Reopening it with `--control` in that minute carries on.
 
-Reopening the dashboard with `--control` within that minute carries on with the same end time. A session that something
-else started is shown too, and can be stopped after confirming.
-
-Discharging, and the return to self-consumption when the app goes quiet, have been checked on a real SH15T. Charging has
-only been tested against a simulated inverter. Sungrow's protocol says settings cannot be written often through its
-WiNet-S, WiNet-S2 and Logger1000 modules, and this writes one every 20 seconds, so the inverter's own LAN port is the
-better choice.
+Discharging has been checked on a real SH15T, but charging only against a simulated inverter. Connect to the inverter's
+own LAN port if you can: this writes a setting every 20 seconds, and Sungrow says its WiNet-S, WiNet-S2 and Logger1000
+modules should not be written to often.
 
 ## Configuration
 
@@ -245,7 +280,7 @@ Flags override environment variables, which override the config file.
 | | `SUNGROW_DAEMON` | `daemon.address` | off |
 | | `SUNGROW_DAEMON_PASSWORD` | `daemon.password` | required by `serve` |
 | | `SUNGROW_DAEMON_LISTEN` | `daemon.listen` | `:8765` |
-| | `SUNGROW_DAEMON_DATA` | `daemon.data` | see [Daemon](#daemon) |
+| | `SUNGROW_DAEMON_DATA` | `daemon.data` | see [Daemon](#keeping-it-running) |
 
 The config file is `~/.config/sungrow-manager/config.yaml`, or under `$XDG_CONFIG_HOME` when that is set:
 
@@ -257,6 +292,11 @@ dashboard:
   import_alert_w: 500
 ```
 
+## Privacy
+
+Your readings stay on your network. Only the forecast uses the internet, and it is off until you set a town. See [where
+the weather comes from](#where-the-weather-comes-from).
+
 ## Development
 
 ```bash
@@ -264,3 +304,10 @@ go vet ./... && go test -race ./...
 ```
 
 Only `internal/control` writes to the inverter.
+
+Register numbers follow the community [SHx register
+map](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant).
+
+## Licence
+
+[MIT](LICENSE)
