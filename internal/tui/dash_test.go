@@ -283,7 +283,7 @@ func TestRoomyWindowShowsLargeNumbers(t *testing.T) {
 	metrics.InverterPowerW, metrics.Valid["inverter_power_w"] = 12390, true
 	next, _ := showing(metrics).Update(tea.WindowSizeMsg{Width: 120, Height: 45})
 	view := next.View()
-	for _, want := range []string{"╺┓  ╺━┓ ┏━┓", " ┃  ┏━┛ ┣━┫", "╺┻╸ ┗━╸.┗━┛ kW", "─ Inverter ─", "12.4 kW"} {
+	for _, want := range []string{"╺┓ ╺━┓ ┏━┓", " ┃ ┏━┛ ┣━┫", " ╹ ┗━╸.┗━┛ kW", "─ Inverter ─", "12.4 kW"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q in:\n%s", want, view)
 		}
