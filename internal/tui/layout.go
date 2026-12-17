@@ -88,10 +88,15 @@ func (l layout) linePath(n node) []point {
 		start, step = point{corner.x - 1, l.hub.y}, point{-1, 0}
 	}
 	var path []point
-	for p := start; !l.isHub(p); p = (point{p.x + step.x, p.y + step.y}) {
+	for p := start; l.isInside(p) && !l.isHub(p); p = (point{p.x + step.x, p.y + step.y}) {
 		path = append(path, p)
 	}
 	return path
+}
+
+// isInside stops a line at the edge of a window so small that its box already covers the inverter.
+func (l layout) isInside(p point) bool {
+	return p.x >= 0 && p.x < l.width && p.y >= 0 && p.y < l.height
 }
 
 func (l layout) isHub(p point) bool {

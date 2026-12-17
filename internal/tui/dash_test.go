@@ -342,6 +342,19 @@ func TestLinesAreColoredOnlyWhenPowerFlows(t *testing.T) {
 	}
 }
 
+func TestLinesEndInWindowsOfAnySize(t *testing.T) {
+	for width := range 260 {
+		for height := range 110 {
+			l := layoutFor(width, height)
+			for n := range nodeCount {
+				if got := len(l.linePath(n)); got > max(width, height) {
+					t.Fatalf("%dx%d: line %d has %d cells", width, height, n, got)
+				}
+			}
+		}
+	}
+}
+
 func TestDiagramGrowsWithTheWindow(t *testing.T) {
 	small, large := layoutFor(80, 24), layoutFor(252, 92)
 	if large.boxWidth <= small.boxWidth || large.boxHeight <= small.boxHeight ||
