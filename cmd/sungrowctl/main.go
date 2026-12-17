@@ -273,6 +273,9 @@ func runDash(args []string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := c.Dashboard.MorningTime(); err != nil {
+		return err
+	}
 	if err := config.ValidateHost(c); err != nil {
 		return err
 	}

@@ -19,6 +19,8 @@ type Config struct {
 	Interval time.Duration `yaml:"interval"`
 	Timeout  time.Duration `yaml:"timeout"`
 	Output   string        `yaml:"output"`
+
+	Dashboard Dashboard `yaml:"dashboard"`
 }
 
 func Default() Config {
@@ -28,11 +30,13 @@ func Default() Config {
 		Interval: 2 * time.Second,
 		Timeout:  5 * time.Second,
 		Output:   "json",
+
+		Dashboard: defaultDashboard(),
 	}
 }
 
 func FromEnv() Config {
-	c := Config{}
+	c := Config{Dashboard: dashboardFromEnv()}
 	if v := strings.TrimSpace(os.Getenv("SUNGROW_HOST")); v != "" {
 		c.Host = v
 	}
@@ -119,6 +123,7 @@ func Overlay(a, b Config) Config {
 	if b.Output != "" {
 		c.Output = b.Output
 	}
+	c.Dashboard = c.Dashboard.overlay(b.Dashboard)
 	return c
 }
 

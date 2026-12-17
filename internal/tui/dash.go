@@ -43,6 +43,11 @@ type model struct {
 	quitting   bool
 	history    history
 
+	batteryInfo      sg.Battery // zero until it has been read
+	batteryInfoTried time.Time
+	morning          time.Time // only the time of day counts
+	importAlertW     float64
+
 	phase       [nodeCount]float64 // how far the arrows on each line have moved, in cells
 	isPaused    bool
 	showDetails bool
@@ -51,6 +56,7 @@ type model struct {
 }
 
 func NewModel(reader *sg.Reader, cfg config.Config) model {
+	morning, _ := cfg.Dashboard.MorningTime() // checked when the command starts
 	return model{
 		reader:   reader,
 		host:     cfg.Host,
@@ -58,6 +64,9 @@ func NewModel(reader *sg.Reader, cfg config.Config) model {
 		interval: cfg.Interval,
 		timeout:  cfg.Timeout,
 		fetching: true, // Init starts the first read
+
+		morning:      morning,
+		importAlertW: float64(cfg.Dashboard.ImportAlertW),
 	}
 }
 
@@ -126,7 +135,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastUpdate = time.Now()
 			m.lastTook = msg.took
 		}
-		return m.record(), nil
+		return m.record().readBatteryInfo()
+	case batteryInfoMsg:
+		if msg.err == nil {
+			m.batteryInfo = msg.battery
+		}
 	}
 	return m, nil
 }

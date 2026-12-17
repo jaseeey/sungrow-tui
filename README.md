@@ -36,6 +36,16 @@ or of the last 60 readings when the interval is longer than 10 seconds. It is no
 Each arrow has the colour of the source it stands for. The inverter only reports totals, so this is an estimate: solar
 serves the home first, then the battery, then the grid, and the battery serves the home before the grid.
 
+The dashboard also helps with deciding what to switch on or off:
+
+- **Spare solar** is the solar power the home is not using, so it is being exported or charging the battery. The bar is
+  its share of the solar power. If an export limit is holding the panels back, there is more than it shows.
+- **The grid box turns red** when at least 200 W has come from the grid for 30 seconds. Charging the battery from the
+  grid does not count.
+- **The battery box shows how long the battery will last** at its average use over the last 2 minutes. It turns yellow
+  when that is before the morning. Before midday it does not, as solar may still make up for it. The estimate uses the
+  battery size, minimum level and backup reserve set in the inverter, and is left out when they cannot be read.
+
 Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power is
 the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
 larger windows. It is worked out as solar plus battery power minus the inverter's output.
@@ -78,12 +88,17 @@ Flags override environment variables, which override the config file.
 | `--interval` | `SUNGROW_INTERVAL` | `interval` | `2s` |
 | `--timeout` | `SUNGROW_TIMEOUT` | `timeout` | `5s` |
 | `-o` | `SUNGROW_OUTPUT` | `output` | `json` |
+| | `SUNGROW_MORNING` | `dashboard.morning` | `07:00` |
+| | `SUNGROW_IMPORT_ALERT_W` | `dashboard.import_alert_w` | `200` |
 
 The config file is `~/.config/sungrow-manager/config.yaml`, or under `$XDG_CONFIG_HOME` when that is set:
 
 ```yaml
 host: 192.168.1.100
 interval: 5s
+dashboard:
+  morning: 06:30 # when solar takes over again
+  import_alert_w: 500
 ```
 
 ## Development

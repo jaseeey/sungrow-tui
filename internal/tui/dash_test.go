@@ -314,7 +314,7 @@ func TestChargeBarColors(t *testing.T) {
 		metrics := flowMetrics(0, 0, 0, 0)
 		metrics.BatterySOCPercent = percent
 		c := newCanvas(30, 1)
-		showing(metrics).drawCharge(c, 0, 0, 30)
+		showing(metrics).drawCharge(c, point{}, 30)
 		if c[0][0] != (cell{'━', want}) || c[0][24] != (cell{'─', dimColor}) {
 			t.Errorf("%v%% bar runs from %v to %v", percent, c[0][0], c[0][24])
 		}

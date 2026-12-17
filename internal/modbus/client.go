@@ -108,3 +108,9 @@ func To0Based(oneBased uint16) uint16 {
 	}
 	return oneBased - 1
 }
+
+// IsUnsupported reports whether the inverter answered that it does not have a register.
+func IsUnsupported(err error) bool {
+	var refusal *gx.Error
+	return errors.As(err, &refusal) && refusal.ExceptionCode == gx.ExceptionCodeIllegalDataAddress
+}

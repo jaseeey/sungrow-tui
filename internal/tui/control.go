@@ -354,7 +354,7 @@ func (p panel) draw(c canvas) {
 	for y := range panelHeight {
 		c.text(corner.x, corner.y+y, strings.Repeat(" ", panelWidth), textColor)
 	}
-	c.box(corner, panelWidth, panelHeight, title, color)
+	c.box(corner, panelWidth, panelHeight, title, color, dimColor)
 	limit := "reading limit…"
 	if p.limitW > 0 {
 		limit = "max " + formatPower(float64(p.limitW))

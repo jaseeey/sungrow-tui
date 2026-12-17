@@ -83,7 +83,7 @@ func (m model) graphWindow() time.Duration {
 func (m model) drawHistory(c canvas, l layout) {
 	corner, height := point{0, l.totalsTop() + l.totalsHeight + 1}, l.graphHeight-1
 	title := fmt.Sprintf("Last %.0f minutes", m.graphWindow().Minutes())
-	c.box(corner, l.width, height, title, textColor)
+	c.box(corner, l.width, height, title, textColor, dimColor)
 	top := 0
 	if height >= 14 {
 		top = 1 // a blank row above the legend, when the plot can spare it
