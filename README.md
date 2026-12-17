@@ -18,9 +18,9 @@ go build ./cmd/sungrowctl
 ./sungrowctl dash
 ```
 
-`setup` asks whether you use a [daemon](#daemon), for the inverter's address, or scans your network for it, and for a town
-for the [solar forecast](#solar-forecast). It can be run again to change them, and keeps the rest of the config file. To try the
-dashboard without it, use `dash --host 192.168.1.100`.
+`setup` asks whether you use a [daemon](#daemon), for the inverter's address, or scans your network for it, and for a
+town for the [solar forecast](#solar-forecast). It can be run again to change them, and keeps the rest of the config
+file. To try the dashboard without it, use `dash --host 192.168.1.100`.
 
 The scan asks each address on your private networks for a Sungrow serial number and changes nothing. When there is no
 inverter on this computer's network, it looks for a router in each 192.168.x.0 network and scans those that have one. Of
@@ -42,9 +42,9 @@ network to scan as the address, such as 192.168.1.0/24. The scan needs `--port` 
 | `probe` | Raw register values, for example `probe --type input --start 5011 --count 8`. |
 
 In the dashboard, `a` pauses the animation, `d` switches between the flow and the string, battery and inverter details,
-`r` refreshes and `q` quits. The flow needs a terminal of at least 77×23 and grows with the window; smaller ones
-show a list instead. Windows of 35 rows or more also show a rolling graph of the last 10 minutes,
-or of the last 60 readings when the interval is longer than 10 seconds. It is not saved when you quit, unless you use a [daemon](#daemon).
+`r` refreshes and `q` quits. The flow needs a terminal of at least 77×23 and grows with the window; smaller ones show a
+list instead. Windows of 35 rows or more also show a rolling graph of the last 10 minutes, or of the last 60 readings
+when the interval is longer than 10 seconds. It is not saved when you quit, unless you use a [daemon](#daemon).
 
 In larger windows each box also has a picture. The battery's fills to its level, and the sun twinkles while there is
 solar power.
@@ -63,8 +63,8 @@ The dashboard also helps with deciding what to switch on or off:
   battery size, minimum level and backup reserve set in the inverter, and is left out when they cannot be read. It is
   also left out while the battery is told to charge or discharge, but only `--control` can tell.
 
-Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power is
-the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
+Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power
+is the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
 larger windows. It is worked out as solar plus battery power minus the inverter's output.
 
 Grid power is positive when importing and battery power is positive when discharging. Values that could not be read show
@@ -83,10 +83,10 @@ forecast:
 The estimate compares what the panels have made with the sunlight there was, over up to 14 days, and applies that to the
 forecast. It needs no panel sizes, works after a few hours of sun and improves as the dashboard is used on more days.
 Without a [daemon](#daemon), what the home uses in a day is only learned when the dashboard is open after 8 pm, so there
-is no warning before then.
-Days when an export limit held the panels back make it read low. The box turns yellow when the solar expected tomorrow,
-or today before solar takes over, is less than the home uses in a day, so the battery may not be refilled. It appears when
-the window has room to the right of the solar box, and the details view always shows it.
+is no warning before then. Days when an export limit held the panels back make it read low. The box turns yellow when
+the solar expected tomorrow, or today before solar takes over, is less than the home uses in a day, so the battery may
+not be refilled. It appears when the window has room to the right of the solar box, and the details view always shows
+it.
 
 The dashboard also follows the sun at that location. From the forecast for each hour it works out when solar should
 start to run the home again, which is later on a dark morning, and the battery warning uses that time. On a day too dark
@@ -102,7 +102,7 @@ or more.
 
 The weather comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which is free for non-commercial use. A town's
 name is sent to it once to find its position. After that the position, rounded to about 10 km, is sent about every 15
-minutes while the dashboard is open.
+minutes while the dashboard is open, or around the clock when you run a [daemon](#daemon).
 
 `setup` can also guess the town from your internet connection, if you ask it to. That shows your internet address to
 [GeoJS](https://www.geojs.io/), and can be well off, especially with a VPN.
@@ -131,7 +131,8 @@ computer that uses a daemon elsewhere, `setup` does not ask for the inverter's a
 
 The daemon has to read at least once a minute, so `serve` refuses a longer `interval`.
 
-To keep the daemon running on a Linux server with systemd 250 or later, use the [service file](docs/sungrow-manager.service):
+To keep the daemon running on a Linux server with systemd 250 or later, use the
+[service file](docs/sungrow-manager.service):
 
 ```bash
 sudo install sungrowctl /usr/local/bin/
@@ -141,7 +142,7 @@ sudo systemctl enable --now sungrow-manager
 ```
 
 That config file belongs to root. To open the dashboard on the server, run `sungrowctl setup` as yourself, answer `n` to
-running the daemon and enter `127.0.0.1` with the password.
+running the daemon and enter `localhost` with the password.
 
 Its messages are in `journalctl -u sungrow-manager`, and its recordings in `/var/lib/sungrow-manager`. Without the
 service file they are in `~/.local/state/sungrow-manager`. Averages over five minutes are kept for good as JSON lines,
@@ -156,13 +157,14 @@ From the last four weeks, the daemon works out:
 - how far its forecasts for the next day were off, for each kind of weather, and corrects the next ones for that
 
 The solar estimate starts after a few hours of sun and the home's use after the first full day. Both get better over the
-first weeks, and the correction needs several evenings with a forecast. Until then the dashboard says that it is learning.
+first weeks, and the correction needs several evenings with a forecast. Until then the dashboard says that it is
+learning.
 
 ### Access
 
-The password keeps other devices on your network from reading your energy data. It is sent unencrypted, so use the daemon
-on a network you trust or through a VPN, and do not open its port to the internet. The config file holds the password,
-so `setup` makes it readable only by you.
+The password keeps other devices on your network from reading your energy data. It is sent unencrypted, so use the
+daemon on a network you trust or through a VPN, and do not open its port to the internet. The config file holds the
+password, so `setup` makes it readable only by you.
 
 ## Battery control
 

@@ -8,7 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	sg "sungrow-manager/internal/sungrow"
+	"sungrow-manager/internal/sungrow"
 )
 
 const (
@@ -52,12 +52,13 @@ func (m model) adviceFor(n node, v nodeView) advice {
 	return a
 }
 
-// spareSolar is the solar power the home is not using: what is exported or charging the battery. Solar that the inverter
-// holds back, such as for an export limit, is not reported and not included.
+// spareSolar is the solar power the home is not using: what is exported or charging the battery. Solar that the
+// inverter holds back, such as for an export limit, is not reported and not included.
 func (m model) spareSolar() (watts, percent float64, isKnown bool) {
 	d := m.metrics
 	hasBattery := d.Valid["battery_power_w"] || d.Valid["battery_soc_percent"]
-	if !d.Valid["pv_power_w"] || !d.Valid["grid_power_w"] || hasBattery && !d.Valid["battery_power_w"] || d.PVPowerW < idleWatts {
+	isRead := d.Valid["pv_power_w"] && d.Valid["grid_power_w"] && (!hasBattery || d.Valid["battery_power_w"])
+	if !isRead || d.PVPowerW < idleWatts {
 		return 0, 0, false
 	}
 	watts = min(-d.GridPowerW-d.BatteryPowerW, d.PVPowerW)
@@ -67,8 +68,8 @@ func (m model) spareSolar() (watts, percent float64, isKnown bool) {
 	return watts, watts / d.PVPowerW * 100, true
 }
 
-// isImportHigh reports whether the home has been drawing on the grid for a while. The battery only charges from the grid
-// when it was told to, so that does not count.
+// isImportHigh reports whether the home has been drawing on the grid for a while. The battery only charges from the
+// grid when it was told to, so that does not count.
 func (m model) isImportHigh() bool {
 	maxGap := max(importAlertAfter, m.staleAfter())
 	var newest, later time.Time
@@ -97,7 +98,8 @@ func (m model) batteryOutlook() (advice, bool) {
 	d, now := m.metrics, m.lastUpdate
 	watts := m.recentDischarge(now)
 	usable := m.batteryInfo.UsableKWh(d.BatterySOCPercent)
-	if !d.Valid["battery_soc_percent"] || d.BatteryPowerW < idleWatts || watts < idleWatts || usable == 0 || m.isBatteryControlled() {
+	isDischarging := d.BatteryPowerW >= idleWatts && watts >= idleWatts
+	if !d.Valid["battery_soc_percent"] || !isDischarging || usable == 0 || m.isBatteryControlled() {
 		return advice{}, false
 	}
 	hours := usable * 1000 / watts
@@ -146,14 +148,14 @@ func nextTimeOfDay(now, at time.Time) time.Time {
 }
 
 type batteryInfoMsg struct {
-	battery sg.Battery
+	battery sungrow.Battery
 	err     error
 }
 
 // readBatteryInfo reads the battery's size once, trying again now and then when it fails.
 func (m model) readBatteryInfo() (model, tea.Cmd) {
 	isDue := time.Since(m.batteryInfoTried) >= batteryInfoRetry
-	if m.reader == nil || m.batteryInfo != (sg.Battery{}) || !isDue || !m.metrics.Valid["battery_soc_percent"] {
+	if m.reader == nil || m.batteryInfo != (sungrow.Battery{}) || !isDue || !m.metrics.Valid["battery_soc_percent"] {
 		return m, nil
 	}
 	m.batteryInfoTried = time.Now()

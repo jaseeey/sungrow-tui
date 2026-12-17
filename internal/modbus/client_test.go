@@ -18,29 +18,6 @@ type fakeServer struct {
 	reqs  atomic.Int32
 }
 
-func startServer(t *testing.T, handle func(n int32, req []byte) []byte) (*fakeServer, *TCPClient) {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &fakeServer{Listener: l}
-	t.Cleanup(func() { l.Close() })
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			s.conns.Add(1)
-			go s.serve(conn, handle)
-		}
-	}()
-	c := NewTCPClient("127.0.0.1", l.Addr().(*net.TCPAddr).Port, 1, time.Second, 500*time.Millisecond)
-	t.Cleanup(func() { c.Close() })
-	return s, c
-}
-
 func (s *fakeServer) serve(conn net.Conn, handle func(int32, []byte) []byte) {
 	defer conn.Close()
 	for {
@@ -59,16 +36,6 @@ func (s *fakeServer) serve(conn net.Conn, handle func(int32, []byte) []byte) {
 		binary.BigEndian.PutUint16(resp[4:], uint16(len(pdu)+1))
 		conn.Write(resp)
 	}
-}
-
-// echo replies with every register holding its own address.
-func echo(req []byte) []byte {
-	addr, qty := binary.BigEndian.Uint16(req[8:]), binary.BigEndian.Uint16(req[10:])
-	pdu := []byte{req[7], byte(qty * 2)}
-	for i := uint16(0); i < qty; i++ {
-		pdu = binary.BigEndian.AppendUint16(pdu, addr+i)
-	}
-	return pdu
 }
 
 func TestUnsupportedRegisterKeepsConnection(t *testing.T) {
@@ -92,7 +59,7 @@ func TestDroppedConnectionIsRetriedOnce(t *testing.T) {
 	})
 	b, err := c.ReadInput(7, 1)
 	if err != nil || binary.BigEndian.Uint16(b) != 7 {
-		t.Fatalf("got %v, err %v", b, err)
+		t.Fatalf("ReadInput(7, 1) = %v, err %v, want register value 7", b, err)
 	}
 	if s.conns.Load() != 2 {
 		t.Errorf("%d connections, want 2", s.conns.Load())
@@ -205,4 +172,37 @@ func TestConcurrentReadsAndClose(t *testing.T) {
 	}
 	c.Close()
 	wg.Wait()
+}
+
+func startServer(t *testing.T, handle func(n int32, req []byte) []byte) (*fakeServer, *TCPClient) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &fakeServer{Listener: l}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			s.conns.Add(1)
+			go s.serve(conn, handle)
+		}
+	}()
+	c := NewTCPClient("127.0.0.1", l.Addr().(*net.TCPAddr).Port, 1, time.Second, 500*time.Millisecond)
+	t.Cleanup(func() { c.Close() })
+	return s, c
+}
+
+// echo replies with every register holding its own address.
+func echo(req []byte) []byte {
+	addr, qty := binary.BigEndian.Uint16(req[8:]), binary.BigEndian.Uint16(req[10:])
+	pdu := []byte{req[7], byte(qty * 2)}
+	for i := uint16(0); i < qty; i++ {
+		pdu = binary.BigEndian.AppendUint16(pdu, addr+i)
+	}
+	return pdu
 }

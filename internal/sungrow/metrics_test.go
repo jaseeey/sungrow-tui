@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	mclient "sungrow-manager/internal/modbus"
+	"sungrow-manager/internal/modbus"
 )
 
 // fakeInverter serves registers keyed by their documented 1-based number.
@@ -49,33 +49,6 @@ func (f *fakeInverter) read(regs map[uint16]uint16, addr, qty uint16) ([]byte, e
 func (f *fakeInverter) put32(reg uint16, v int32) {
 	f.input[reg] = uint16(uint32(v))
 	f.input[reg+1] = uint16(uint32(v) >> 16)
-}
-
-func newFakeInverter() *fakeInverter {
-	f := &fakeInverter{input: map[uint16]uint16{}, holding: map[uint16]uint16{}}
-	for reg := uint16(13008); reg <= 13023; reg++ {
-		f.input[reg] = 0
-	}
-	f.input[5011], f.input[5012] = 4000, 100
-	f.input[5013], f.input[5014] = 3500, 80
-	f.input[5015], f.input[5016] = 3000, 40
-	f.put32(5017, 8000)
-	f.put32(5214, -5000)
-	f.put32(13008, 2000)
-	f.put32(13010, 1000)
-	f.input[13020] = 5120
-	f.input[13022] = 5000
-	f.input[13023] = 756
-	f.put32(13034, 3000)
-	for reg := uint16(13026); reg <= 13045; reg++ {
-		if _, isSet := f.input[reg]; !isSet {
-			f.input[reg] = 0
-		}
-	}
-	f.input[13002] = 412
-	f.input[13026], f.input[13036] = 51, 4
-	f.input[13040], f.input[13045] = 98, 183
-	return f
 }
 
 func TestReadMetricsDecodesEveryValue(t *testing.T) {
@@ -122,7 +95,7 @@ func TestReadMetricsDecodesGridImport(t *testing.T) {
 	f.put32(13010, -2500)
 	m, err := (&Reader{C: f}).ReadMetrics()
 	if err != nil || m.ExportPowerW != -2500 || m.GridPowerW != 2500 {
-		t.Errorf("export %v, grid %v, err %v", m.ExportPowerW, m.GridPowerW, err)
+		t.Errorf("export %v, grid %v, err %v, want -2500 and 2500", m.ExportPowerW, m.GridPowerW, err)
 	}
 }
 
@@ -134,7 +107,7 @@ func TestReadMetricsKeepsOtherBlocksWhenOneFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.Valid["battery_power_w"] || !m.Valid["home_load_w"] || len(m.Notes) != 1 {
-		t.Errorf("valid = %v, notes = %v", m.Valid, m.Notes)
+		t.Errorf("valid = %v, notes = %v, want home_load_w without battery_power_w, and 1 note", m.Valid, m.Notes)
 	}
 }
 
@@ -168,7 +141,7 @@ func TestHomeEnergyNeedsEveryCounter(t *testing.T) {
 	f.input[13036] = 0xFFFF
 	m, err := (&Reader{C: f}).ReadMetrics()
 	if err != nil || m.Valid["home_today_kwh"] || !m.Valid["pv_today_kwh"] {
-		t.Errorf("valid = %v, err = %v", m.Valid, err)
+		t.Errorf("valid = %v, err = %v, want pv_today_kwh without home_today_kwh", m.Valid, err)
 	}
 }
 
@@ -176,7 +149,7 @@ func TestHomeEnergyIsNeverNegative(t *testing.T) {
 	f := newFakeInverter()
 	f.input[13002] = 0
 	if m, err := (&Reader{C: f}).ReadMetrics(); err != nil || m.HomeTodayKWh != 0 {
-		t.Errorf("home = %v, err = %v", m.HomeTodayKWh, err)
+		t.Errorf("home = %v, err = %v, want 0", m.HomeTodayKWh, err)
 	}
 }
 
@@ -187,9 +160,9 @@ func TestReadMetricsFailsWhenEveryBlockFails(t *testing.T) {
 }
 
 func TestReadMetricsStopsWhenInverterIsUnreachable(t *testing.T) {
-	f := &fakeInverter{err: fmt.Errorf("%w: refused", mclient.ErrConnect)}
+	f := &fakeInverter{err: fmt.Errorf("%w: refused", modbus.ErrConnect)}
 	_, err := (&Reader{C: f}).ReadMetrics()
-	if !errors.Is(err, mclient.ErrConnect) || f.reads != 1 {
+	if !errors.Is(err, modbus.ErrConnect) || f.reads != 1 {
 		t.Errorf("err = %v after %d reads, want ErrConnect after 1", err, f.reads)
 	}
 }
@@ -211,6 +184,33 @@ func TestReadMetricsTreatsSentinelsAsMissing(t *testing.T) {
 	if !m.Valid["mppt1_voltage_v"] || !m.Valid["export_power_w"] {
 		t.Error("neighbouring values should still be valid")
 	}
+}
+
+func newFakeInverter() *fakeInverter {
+	f := &fakeInverter{input: map[uint16]uint16{}, holding: map[uint16]uint16{}}
+	for reg := uint16(13008); reg <= 13023; reg++ {
+		f.input[reg] = 0
+	}
+	f.input[5011], f.input[5012] = 4000, 100
+	f.input[5013], f.input[5014] = 3500, 80
+	f.input[5015], f.input[5016] = 3000, 40
+	f.put32(5017, 8000)
+	f.put32(5214, -5000)
+	f.put32(13008, 2000)
+	f.put32(13010, 1000)
+	f.input[13020] = 5120
+	f.input[13022] = 5000
+	f.input[13023] = 756
+	f.put32(13034, 3000)
+	for reg := uint16(13026); reg <= 13045; reg++ {
+		if _, isSet := f.input[reg]; !isSet {
+			f.input[reg] = 0
+		}
+	}
+	f.input[13002] = 412
+	f.input[13026], f.input[13036] = 51, 4
+	f.input[13040], f.input[13045] = 98, 183
+	return f
 }
 
 func TestMetricsJSONUsesNullForMissingValues(t *testing.T) {
@@ -238,7 +238,7 @@ func TestReadSerial(t *testing.T) {
 	f.input[4990], f.input[4991] = 0x4132, 0x3334
 	got, err := (&Reader{C: f}).ReadSerial()
 	if err != nil || got != "A234" {
-		t.Errorf("serial = %q, err = %v", got, err)
+		t.Errorf("serial = %q, err = %v, want A234", got, err)
 	}
 }
 
@@ -246,8 +246,8 @@ func TestReadLimitStatus(t *testing.T) {
 	for mode, want := range map[uint16]bool{0xAA: true, 0x55: false} {
 		f := &fakeInverter{holding: map[uint16]uint16{13074: 5000, 13087: mode}}
 		got, err := (&Reader{C: f}).ReadLimitStatus()
-		if err != nil || got.Enabled != want || got.LimitKW != 5 {
-			t.Errorf("mode %#x: %+v, err = %v", mode, got, err)
+		if err != nil || got.IsEnabled != want || got.LimitKW != 5 {
+			t.Errorf("mode %#x: %+v, err = %v, want enabled %v at 5 kW", mode, got, err, want)
 		}
 	}
 }

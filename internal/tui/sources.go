@@ -5,9 +5,9 @@ import "math"
 // patternLength is how many arrows it takes to show the shares of each source, so each stands for a tenth.
 const patternLength = 10
 
-// sourcesOf estimates the watts each source contributes to what leaves the inverter on a line. The inverter reports only
-// totals, so solar is taken to serve the home first, then the battery, then the grid, and the battery to serve the home
-// before the grid.
+// sourcesOf estimates the watts each source contributes to what leaves the inverter on a line. The inverter reports
+// only totals, so solar is taken to serve the home first, then the battery, then the grid, and the battery to serve the
+// home before the grid.
 func sourcesOf(n node, nodes [nodeCount]nodeView) [nodeCount]float64 {
 	var supply, demand [nodeCount]float64
 	for i, v := range nodes {

@@ -50,7 +50,8 @@ var inverterIcon = []string{
 	"╰───────╯",
 }
 
-// drawIcon draws a node's picture. It comes to life when power is flowing: the sun twinkles and the home's lights are on.
+// drawIcon draws a node's picture. It comes to life when power is flowing: the sun twinkles and the home's lights are
+// on.
 func (m model) drawIcon(c canvas, at point, n node, v nodeView, color lipgloss.Color) {
 	isFlowing := m.isFlowing(v)
 	if !isFlowing && n != battery {

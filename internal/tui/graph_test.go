@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -14,35 +15,6 @@ import (
 
 var noon = time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
 
-// graphRows draws a 100-column graph with a 10-row plot and returns its legend, plot and time rows.
-func graphRows(h history) []string {
-	c := newCanvas(100, 13)
-	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
-	rows := strings.Split(c.String(), "\n")
-	return append(rows[:1], rows[2:]...) // without the margin under the legend
-}
-
-// plotted returns the columns and rows of the plot that hold part of a line.
-func plotted(rows []string) (columns, lines map[int]bool) {
-	columns, lines = map[int]bool{}, map[int]bool{}
-	for y, row := range rows[1 : len(rows)-1] {
-		for x, r := range []rune(row) {
-			if r > '⠀' && r <= '⣿' {
-				columns[x], lines[y] = true, true
-			}
-		}
-	}
-	return columns, lines
-}
-
-func steady(from time.Time, length time.Duration, watts [nodeCount]float64) history {
-	var h history
-	for at := from; !at.After(from.Add(length)); at = at.Add(2 * time.Second) {
-		h = append(h, sample{at, watts, 50})
-	}
-	return h
-}
-
 func TestGraphScale(t *testing.T) {
 	rows := graphRows(steady(noon, 5*time.Minute, [nodeCount]float64{solar: 7600, home: 2000, battery: -2500, grid: -3100}))
 	for y, want := range map[int]string{1: "8 kW", 10: "-4 kW"} {
@@ -51,11 +23,21 @@ func TestGraphScale(t *testing.T) {
 		}
 	}
 	if last := rows[len(rows)-1]; !strings.Contains(last, "11:55") || !strings.Contains(last, "12:05") {
-		t.Errorf("time row = %q", last)
+		t.Errorf("time row = %q, want 11:55 to 12:05", last)
 	}
 	columns, _ := plotted(rows)
 	if columns[45] || !columns[55] || !columns[94] {
 		t.Errorf("five of ten minutes should fill the right half, got columns %v", columns)
+	}
+}
+
+func TestZeroKeepsItsLabelInAShortGraph(t *testing.T) {
+	c := newCanvas(100, 7) // 4 rows of plot
+	h := steady(noon, 5*time.Minute, [nodeCount]float64{solar: 8000, battery: -500})
+	drawGraph(c, 0, 7, h, 10*time.Minute, model{}.nodes())
+	row := strings.Split(c.String(), "\n")[5]
+	if got := strings.TrimSpace(string([]rune(row)[:graphLabelWidth])); got != "0" {
+		t.Errorf("label beside 0%% = %q, want \"0\":\n%s", got, c)
 	}
 }
 
@@ -64,7 +46,7 @@ func TestGraphLayersFilledAreas(t *testing.T) {
 	c := newCanvas(100, 15) // 12 rows of plot, so one for each kilowatt from 8 to -4
 	drawGraph(c, 0, 15, h, 10*time.Minute, model{}.nodes())
 	for y, want := range map[int]lipgloss.Color{3: solarColor, 5: solarColor, 8: homeColor, 10: gridColor, 12: batteryColor} {
-		if got := c[y][50]; got.color != want || got.r <= '\u2800' {
+		if got := c[y][50]; got.color != want || got.r <= brailleBlank {
 			t.Errorf("row %d is %q in color %q, want color %q", y, got.r, got.color, want)
 		}
 	}
@@ -81,7 +63,7 @@ func TestGraphShowsBatteryLevel(t *testing.T) {
 			t.Errorf("%v%% is on rows %v, want %d", percent, lines, want)
 		}
 		if !strings.Contains(rows[1], " 100%") || !strings.Contains(rows[10], " 0%") {
-			t.Errorf("right axis: %q and %q", rows[1], rows[10])
+			t.Errorf("right axis: %q and %q, want 100%% and 0%%", rows[1], rows[10])
 		}
 	}
 }
@@ -112,9 +94,11 @@ func TestGraphRollsToTheLeft(t *testing.T) {
 		if !columns[94] {
 			t.Fatalf("the newest reading at %v is not at the right edge", at)
 		}
-		spike := strings.Contains(rows[1], "8 kW")
-		if age := at.Sub(noon.Add(time.Minute)); spike != (age >= 0 && age <= 10*time.Minute+2*time.Second) { // one older reading anchors the left edge
-			t.Fatalf("spike shown = %v when it is %v old", spike, age)
+		hasSpike := strings.Contains(rows[1], "8 kW")
+		age := at.Sub(noon.Add(time.Minute))
+		// One older reading anchors the left edge.
+		if hasSpike != (age >= 0 && age <= 10*time.Minute+2*time.Second) {
+			t.Fatalf("spike shown = %v when it is %v old", hasSpike, age)
 		}
 	}
 	if columns, _ := plotted(graphRows(h)); !columns[graphLabelWidth] {
@@ -150,7 +134,7 @@ func TestGraphWindow(t *testing.T) {
 }
 
 func TestHistoryRecordsReadings(t *testing.T) {
-	var m tea.Model = NewModel(Source{}, config.Default())
+	var m tea.Model = newModel(Source{}, config.Default())
 	m, _ = m.Update(metricsMsg{err: errors.New("offline")})
 	if got := len(m.(model).history); got != 0 {
 		t.Errorf("a failure before the first reading left %d samples", got)
@@ -167,13 +151,13 @@ func TestHistoryRecordsReadings(t *testing.T) {
 	if want := [nodeCount]float64{solar: 8000, battery: -5000, grid: -1000, home: 2000}; h[0].watts != want {
 		t.Errorf("first sample = %v, want %v", h[0].watts, want)
 	}
-	if h[0].percent != 75.6 || h[2].percent == h[2].percent {
-		t.Errorf("battery levels = %v, %v", h[0].percent, h[2].percent)
+	if h[0].percent != 75.6 || !math.IsNaN(h[2].percent) {
+		t.Errorf("battery levels = %v, %v, want 75.6 and NaN", h[0].percent, h[2].percent)
 	}
-	if h[1].watts[battery] == h[1].watts[battery] || h[1].watts[solar] != 8000 {
+	if !math.IsNaN(h[1].watts[battery]) || h[1].watts[solar] != 8000 {
 		t.Errorf("missing battery power should be NaN: %v", h[1].watts)
 	}
-	if h[2].watts[solar] == h[2].watts[solar] {
+	if !math.IsNaN(h[2].watts[solar]) {
 		t.Errorf("failed read should be NaN: %v", h[2].watts)
 	}
 }
@@ -182,10 +166,10 @@ func TestHistoryBreaksAfterALongSilence(t *testing.T) {
 	watts := [nodeCount]float64{1, 1, 1, 1}
 	h := history{{noon, watts, 50}}.add(sample{noon.Add(10 * time.Second), watts, 50}, 12*time.Second, 10*time.Minute)
 	if len(h) != 2 {
-		t.Errorf("on-time reading gave %d samples", len(h))
+		t.Errorf("on-time reading gave %d samples, want 2", len(h))
 	}
 	h = h.add(sample{noon.Add(time.Hour), watts, 50}, 12*time.Second, 2*time.Hour)
-	if len(h) != 4 || h[2].watts[solar] == h[2].watts[solar] {
+	if len(h) != 4 || !math.IsNaN(h[2].watts[solar]) {
 		t.Errorf("no break after an hour without readings: %v", h)
 	}
 }
@@ -202,6 +186,19 @@ func TestGraphShowsSleepAsAGap(t *testing.T) {
 	}
 }
 
+// plotted returns the columns and rows of the plot that hold part of a line.
+func plotted(rows []string) (columns, lines map[int]bool) {
+	columns, lines = map[int]bool{}, map[int]bool{}
+	for y, row := range rows[1 : len(rows)-1] {
+		for x, r := range []rune(row) {
+			if r > brailleBlank && r <= '⣿' {
+				columns[x], lines[y] = true, true
+			}
+		}
+	}
+	return columns, lines
+}
+
 func TestHistorySurvivesTheClockMovingBack(t *testing.T) {
 	h := steady(noon, time.Minute, [nodeCount]float64{}).add(missed(noon.Add(30*time.Second)), time.Minute, 10*time.Minute)
 	if last := h[len(h)-2].at; !last.Before(noon.Add(30 * time.Second)) {
@@ -214,6 +211,14 @@ func TestHistorySurvivesTheClockMovingBack(t *testing.T) {
 	graphRows(h)
 }
 
+// graphRows draws a 100-column graph with a 10-row plot and returns its legend, plot and time rows.
+func graphRows(h history) []string {
+	c := newCanvas(100, 13)
+	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	rows := strings.Split(c.String(), "\n")
+	return append(rows[:1], rows[2:]...) // without the margin under the legend
+}
+
 func TestHistoryUsesTheWallClock(t *testing.T) {
 	h := showing(flowMetrics(8000, 2000, 1000, -5000)).history
 	if strings.Contains(h[0].at.String(), "m=") {
@@ -224,7 +229,7 @@ func TestHistoryUsesTheWallClock(t *testing.T) {
 func TestUnreadBatteryLevelIsNotZero(t *testing.T) {
 	metrics := flowMetrics(8000, 2000, 1000, -5000)
 	delete(metrics.Valid, "battery_soc_percent")
-	if got := showing(metrics).history[0].percent; got == got {
+	if got := showing(metrics).history[0].percent; !math.IsNaN(got) {
 		t.Errorf("battery level = %v, want NaN", got)
 	}
 }
@@ -233,7 +238,7 @@ func TestGraphKeepsTheZeroLineAndBatteryLevelClear(t *testing.T) {
 	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000, home: 8000})
 	c := newCanvas(100, 13)
 	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
-	if got := c[7][50]; got.color != textColor || got.r <= '\u2800' {
+	if got := c[7][50]; got.color != textColor || got.r <= brailleBlank {
 		t.Errorf("battery level is hidden behind solar: %q in %q", got.r, got.color)
 	}
 	h = steady(noon, 10*time.Minute, [nodeCount]float64{})
@@ -253,7 +258,7 @@ func TestGraphLegendHasAMargin(t *testing.T) {
 
 func TestGraphLegend(t *testing.T) {
 	want := "● Solar   ● Battery   ● Grid   ● Home   ● Battery level   below 0: charging, exporting"
-	next, _ := NewModel(Source{}, config.Default()).Update(tea.WindowSizeMsg{Width: 100, Height: graphMinWindowHeight})
+	next, _ := newModel(Source{}, config.Default()).Update(tea.WindowSizeMsg{Width: 100, Height: graphMinWindowHeight})
 	if view := next.View(); !strings.Contains(view, want) {
 		t.Errorf("before the first reading:\n%s", view)
 	}
@@ -273,4 +278,12 @@ func BenchmarkGraph(b *testing.B) {
 	for b.Loop() {
 		drawGraph(newCanvas(200, 20), 0, 20, h, 10*time.Minute, model{}.nodes())
 	}
+}
+
+func steady(from time.Time, length time.Duration, watts [nodeCount]float64) history {
+	var h history
+	for at := from; !at.After(from.Add(length)); at = at.Add(2 * time.Second) {
+		h = append(h, sample{at, watts, 50})
+	}
+	return h
 }

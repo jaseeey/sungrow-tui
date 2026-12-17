@@ -62,19 +62,6 @@ func TestArrowPatternFollowsTheShares(t *testing.T) {
 	}
 }
 
-// lineColors returns the color of every arrow on a line, outermost first.
-func lineColors(m model, n node) []lipgloss.Color {
-	l := m.layout()
-	c := newCanvas(l.width, l.height)
-	m.drawLine(c, l, n, m.nodes())
-	var colors []lipgloss.Color
-	for _, i := range arrows(m, n) {
-		p := l.linePath(n)[i]
-		colors = append(colors, c[p.y][p.x].color)
-	}
-	return colors
-}
-
 func TestBatteryPowerIsGreenAllTheWayToTheGrid(t *testing.T) {
 	next, _ := showing(flowMetrics(0, 1000, 4000, 5000)).Update(tea.WindowSizeMsg{Width: 252, Height: 92})
 	m := next.(model)
@@ -106,4 +93,17 @@ func TestArrowsKeepTheirColorAsTheyMove(t *testing.T) {
 			t.Fatalf("step %d: want solar and battery arrows, got %v", step, after)
 		}
 	}
+}
+
+// lineColors returns the color of every arrow on a line, outermost first.
+func lineColors(m model, n node) []lipgloss.Color {
+	l := m.layout()
+	c := newCanvas(l.width, l.height)
+	m.drawLine(c, l, n, m.nodes())
+	var colors []lipgloss.Color
+	for _, i := range arrows(m, n) {
+		p := l.linePath(n)[i]
+		colors = append(colors, c[p.y][p.x].color)
+	}
+	return colors
 }

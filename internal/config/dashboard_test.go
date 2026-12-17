@@ -27,7 +27,7 @@ func TestDashboardSettings(t *testing.T) {
 
 func TestMorningTime(t *testing.T) {
 	if at, err := defaultDashboard().MorningTime(); err != nil || at.Hour() != 7 || at.Minute() != 0 {
-		t.Errorf("default morning = %v, %v", at, err)
+		t.Errorf("default morning = %v, %v, want 07:00", at, err)
 	}
 	for _, bad := range []string{"7am", "25:00"} {
 		if _, err := (Dashboard{Morning: bad}).MorningTime(); err == nil {

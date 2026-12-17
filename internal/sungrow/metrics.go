@@ -1,3 +1,4 @@
+// Package sungrow reads the registers of Sungrow hybrid inverters.
 package sungrow
 
 import (
@@ -8,7 +9,7 @@ import (
 	"math"
 	"time"
 
-	mclient "sungrow-manager/internal/modbus"
+	"sungrow-manager/internal/modbus"
 )
 
 // Metrics is one reading of the inverter. Fields that could not be read stay zero and are absent from Valid, which is
@@ -69,15 +70,24 @@ func (m Metrics) Text(field, text string) string {
 	return text
 }
 
+// LimitStatus is whether the inverter limits what it exports, and to how much.
 type LimitStatus struct {
-	Enabled   bool    `json:"enabled"`
-	LimitKW   float64 `json:"limit_kw"`
-	RawEnable uint16  `json:"raw_enable"`
-	RawLimit  uint16  `json:"raw_limit"`
+	IsEnabled bool
+	LimitKW   float64
+	RawEnable uint16
+	RawLimit  uint16
 }
 
+// Client reads registers, whose addresses count from 0.
+type Client interface {
+	ReadInput(addr, qty uint16) ([]byte, error)
+	ReadHolding(addr, qty uint16) ([]byte, error)
+	Close() error
+}
+
+// Reader reads an inverter.
 type Reader struct {
-	C      mclient.Client
+	C      Client
 	Logger *slog.Logger
 }
 
@@ -100,7 +110,7 @@ func (r *Reader) ReadMetrics() (Metrics, error) {
 	var errs []error
 	for _, blk := range blocks {
 		b, err := readRegs(r.C.ReadInput, blk.start, blk.qty)
-		if errors.Is(err, mclient.ErrConnect) {
+		if errors.Is(err, modbus.ErrConnect) {
 			return m, err
 		}
 		if err != nil {
@@ -219,6 +229,7 @@ func (b block) u32(reg uint16) uint32 {
 	return U32(b.data, int(reg-b.start))
 }
 
+// ReadSerial returns the serial number.
 func (r *Reader) ReadSerial() (string, error) {
 	b, err := readRegs(r.C.ReadInput, regSerial, 10)
 	if err != nil {
@@ -227,6 +238,7 @@ func (r *Reader) ReadSerial() (string, error) {
 	return ASCIIFromRegs(b), nil
 }
 
+// ReadLimitStatus reads the export limit.
 func (r *Reader) ReadLimitStatus() (LimitStatus, error) {
 	limit, err := readRegs(r.C.ReadHolding, regExportLimit, 1)
 	if err != nil {
@@ -237,14 +249,14 @@ func (r *Reader) ReadLimitStatus() (LimitStatus, error) {
 		return LimitStatus{}, err
 	}
 	ls := LimitStatus{RawEnable: U16(mode, 0), RawLimit: U16(limit, 0)}
-	ls.Enabled = ls.RawEnable == exportLimitEnabled
+	ls.IsEnabled = ls.RawEnable == exportLimitEnabled
 	ls.LimitKW = float64(ls.RawLimit) / 1000
 	return ls, nil
 }
 
 // readRegs reads qty registers from a 1-based register number and rejects short replies.
 func readRegs(read func(addr, qty uint16) ([]byte, error), start, qty uint16) ([]byte, error) {
-	b, err := read(mclient.To0Based(start), qty)
+	b, err := read(modbus.To0Based(start), qty)
 	if err != nil {
 		return nil, err
 	}

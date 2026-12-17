@@ -27,6 +27,7 @@ type Weather int
 // Kind groups weather that looks alike.
 type Kind int
 
+// The kinds of weather, from best to worst.
 const (
 	Clear Kind = iota
 	Cloudy
@@ -34,6 +35,7 @@ const (
 	Stormy
 )
 
+// Kind returns the group that the weather belongs to.
 func (w Weather) Kind() Kind {
 	switch {
 	case w <= 1:
@@ -46,6 +48,7 @@ func (w Weather) Kind() Kind {
 	return Stormy
 }
 
+// String describes the weather during the day.
 func (w Weather) String() string {
 	switch w {
 	case 0:
@@ -101,6 +104,7 @@ type Current struct {
 	IsNight      bool
 }
 
+// String describes the weather, without the sun at night.
 func (c Current) String() string {
 	switch {
 	case c.IsNight && c.Weather == 0:
@@ -199,7 +203,7 @@ func (c weatherClient) search(location string) ([]Place, error) {
 		if !(math.Abs(latitude) <= 90 && math.Abs(longitude) <= 180) {
 			return nil, ErrLocation
 		}
-		return []Place{{Name: location, Latitude: rounded(latitude), Longitude: rounded(longitude)}}, nil
+		return []Place{newPlace(location, latitude, longitude)}, nil
 	}
 	var reply struct {
 		Results []struct {
@@ -218,12 +222,13 @@ func (c weatherClient) search(location string) ([]Place, error) {
 	for _, r := range reply.Results {
 		isElsewhere := slices.ContainsFunc(strings.Split(region, ","), func(part string) bool {
 			part = strings.TrimSpace(part)
-			return part != "" && !strings.EqualFold(part, r.Country) && !strings.EqualFold(part, r.CountryCode) && !strings.EqualFold(part, r.State)
+			isPartOf := func(name string) bool { return strings.EqualFold(part, name) }
+			return part != "" && !slices.ContainsFunc([]string{r.Country, r.CountryCode, r.State}, isPartOf)
 		})
 		if isElsewhere {
 			continue
 		}
-		p := Place{Name: fullName(r.Name, r.State, r.CountryCode), Latitude: rounded(r.Latitude), Longitude: rounded(r.Longitude)}
+		p := newPlace(fullName(r.Name, r.State, r.CountryCode), r.Latitude, r.Longitude)
 		if !slices.Contains(places, p) {
 			places = append(places, p)
 		}
@@ -249,10 +254,11 @@ func (c weatherClient) here() (Place, error) {
 	latitude, latitudeErr := strconv.ParseFloat(reply.Latitude, 64)
 	longitude, longitudeErr := strconv.ParseFloat(reply.Longitude, 64)
 	isOnEarth := math.Abs(latitude) <= 90 && math.Abs(longitude) <= 180
-	if reply.City == "" || latitudeErr != nil || longitudeErr != nil || !isOnEarth { // without a city it is the middle of the country
+	// Without a city it is the middle of the country.
+	if reply.City == "" || latitudeErr != nil || longitudeErr != nil || !isOnEarth {
 		return Place{}, errors.New("your internet connection does not say which town you are in")
 	}
-	return Place{Name: fullName(reply.City, reply.Region, reply.CountryCode), Latitude: rounded(latitude), Longitude: rounded(longitude)}, nil
+	return newPlace(fullName(reply.City, reply.Region, reply.CountryCode), latitude, longitude), nil
 }
 
 func fullName(town, state, country string) string {
@@ -272,6 +278,10 @@ func printable(text string) string {
 		}
 		return -1
 	}, text)
+}
+
+func newPlace(name string, latitude, longitude float64) Place {
+	return Place{Name: name, Latitude: rounded(latitude), Longitude: rounded(longitude)}
 }
 
 // rounded keeps a coordinate to about 10 km, which is all a forecast needs.
@@ -314,8 +324,9 @@ func (c weatherClient) fetch(p Place) (sky, error) {
 		return sky{}, err
 	}
 	daily, hourly := reply.Daily, reply.Hourly
-	if len(daily.Time) == 0 || len(daily.Time) != len(daily.Weather) || len(hourly.Time) == 0 || len(hourly.Time) != len(hourly.Sun) ||
-		slices.Contains(daily.Weather, nil) || slices.Contains(hourly.Sun, nil) {
+	hasDays := len(daily.Time) > 0 && len(daily.Time) == len(daily.Weather) && !slices.Contains(daily.Weather, nil)
+	hasHours := len(hourly.Time) > 0 && len(hourly.Time) == len(hourly.Sun) && !slices.Contains(hourly.Sun, nil)
+	if !hasDays || !hasHours {
 		return sky{}, errors.New("the weather service sent an incomplete forecast")
 	}
 	s := sky{zone: time.FixedZone("", reply.Offset)}
@@ -323,6 +334,9 @@ func (c weatherClient) fetch(p Place) (sky, error) {
 		s.now = &Current{*now.Weather, *now.Temperature, *now.IsDay == 0}
 	}
 	for i, date := range daily.Time {
+		if _, err := time.ParseInLocation(dateFormat, date, s.zone); err != nil {
+			return sky{}, fmt.Errorf("the weather service sent an unknown date: %w", err)
+		}
 		day := Day{Date: date, Weather: *daily.Weather[i]}
 		if i < len(daily.Sunrise) && i < len(daily.Sunset) { // which are not worth losing the forecast over
 			day.Sunrise, _ = time.ParseInLocation(timeFormat, daily.Sunrise[i], s.zone)
@@ -345,7 +359,8 @@ func (c weatherClient) fetch(p Place) (sky, error) {
 		day := &s.days[i]
 		codes := map[time.Time]Weather{}
 		for n, h := range s.hours {
-			if n < len(hourly.Weather) && hourly.Weather[n] != nil && h.end.After(day.Sunrise) && h.end.Before(day.Sunset) {
+			isLight := h.end.After(day.Sunrise) && h.end.Before(day.Sunset)
+			if isLight && n < len(hourly.Weather) && hourly.Weather[n] != nil {
 				codes[h.end] = *hourly.Weather[n]
 			}
 		}
@@ -356,8 +371,8 @@ func (c weatherClient) fetch(p Place) (sky, error) {
 	return s, nil
 }
 
-// mostly describes the daylight hours by their typical weather, where the hours around noon count the most. Rain is only
-// mentioned when it takes up enough of the day.
+// mostly describes the daylight hours by their typical weather, where the hours around noon count the most. Rain is
+// only mentioned when it takes up enough of the day.
 func (d Day) mostly(codes map[time.Time]Weather) Weather {
 	var wet, dry []time.Time
 	var wetShare, dryShare float64

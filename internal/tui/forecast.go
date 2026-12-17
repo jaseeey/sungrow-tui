@@ -179,11 +179,39 @@ func (m model) dayToJudge(now time.Time) time.Time {
 	return returns
 }
 
-func (m model) forecastOn(at time.Time) (forecast.Day, bool) {
-	if time.Since(m.forecast.updatedAt) > forecastKeep {
-		return forecast.Day{}, false
+func (m model) forecastLines() []labeled {
+	f := m.forecast
+	if f.service == nil {
+		return nil
 	}
-	return m.forecast.outlook.On(at)
+	lines := []labeled{{"Forecast for", "—"}}
+	if f.outlook.Place != "" {
+		lines[0].value = f.outlook.Place + " (Open-Meteo)"
+	}
+	weather, temperature := m.currentWeather()
+	lines = append(lines, labeled{"Weather now", strings.TrimSpace(weather + "  " + temperature)})
+	for i, label := range []string{"Today", "Tomorrow"} {
+		weather, energy := m.forecastText(time.Now().AddDate(0, 0, i))
+		lines = append(lines, labeled{label, strings.TrimSpace(weather + "  " + energy)})
+	}
+	now := time.Now()
+	if day, _ := f.outlook.On(now); day.HasSun() {
+		sunrise, sunset := day.Sunrise.In(now.Location()), day.Sunset.In(now.Location())
+		lines = append(lines, labeled{"Sun today", sunrise.Format("15:04") + " to " + sunset.Format("15:04")})
+	}
+	if at, isFromSun := m.solarReturns(now); isFromSun {
+		lines = append(lines, labeled{"Solar takes over", "about " + at.Format("Mon 15:04")})
+	}
+	if f.outlook.TypicalUseKWh > 0 {
+		lines = append(lines, labeled{"Typical use", fmt.Sprintf("%.0f kWh a day", f.outlook.TypicalUseKWh)})
+	}
+	if f.err != nil {
+		lines = append(lines, labeled{"Forecast error", firstLine(f.err)})
+	}
+	if !m.hasDaemon {
+		lines = append(lines, labeled{"Better estimates", "run a daemon, see 'sungrowctl setup'"})
+	}
+	return lines
 }
 
 func (m model) currentWeather() (weather, temperature string) {
@@ -205,38 +233,11 @@ func (m model) forecastText(at time.Time) (weather, energy string) {
 	return day.Weather.String(), fmt.Sprintf("%.0f kWh", day.SolarKWh)
 }
 
-func (m model) forecastLines() []labeled {
-	f := m.forecast
-	if f.service == nil {
-		return nil
+func (m model) forecastOn(at time.Time) (forecast.Day, bool) {
+	if time.Since(m.forecast.updatedAt) > forecastKeep {
+		return forecast.Day{}, false
 	}
-	lines := []labeled{{"Forecast for", "—"}}
-	if f.outlook.Place != "" {
-		lines[0].value = f.outlook.Place + " (Open-Meteo)"
-	}
-	weather, temperature := m.currentWeather()
-	lines = append(lines, labeled{"Weather now", strings.TrimSpace(weather + "  " + temperature)})
-	for i, label := range []string{"Today", "Tomorrow"} {
-		weather, energy := m.forecastText(time.Now().AddDate(0, 0, i))
-		lines = append(lines, labeled{label, strings.TrimSpace(weather + "  " + energy)})
-	}
-	now := time.Now()
-	if day, _ := f.outlook.On(now); day.HasSun() {
-		lines = append(lines, labeled{"Sun today", day.Sunrise.In(now.Location()).Format("15:04") + " to " + day.Sunset.In(now.Location()).Format("15:04")})
-	}
-	if at, isFromSun := m.solarReturns(now); isFromSun {
-		lines = append(lines, labeled{"Solar takes over", "about " + at.Format("Mon 15:04")})
-	}
-	if f.outlook.TypicalUseKWh > 0 {
-		lines = append(lines, labeled{"Typical use", fmt.Sprintf("%.0f kWh a day", f.outlook.TypicalUseKWh)})
-	}
-	if f.err != nil {
-		lines = append(lines, labeled{"Forecast error", firstLine(f.err)})
-	}
-	if !m.hasDaemon {
-		lines = append(lines, labeled{"Better estimates", "run a daemon, see 'sungrowctl setup'"})
-	}
-	return lines
+	return m.forecast.outlook.On(at)
 }
 
 var weatherIcons = map[forecast.Kind][]string{

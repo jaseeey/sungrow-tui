@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/rand"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +21,11 @@ import (
 
 const mostChoices = 10
 
+// settingNames are the environment variables that take the place of what setup saves.
+var settingNames = []string{
+	"SUNGROW_HOST", "SUNGROW_PORT", "SUNGROW_UNIT", "SUNGROW_LOCATION", "SUNGROW_DAEMON", "SUNGROW_DAEMON_PASSWORD",
+}
+
 var errCancelled = errors.New("setup was cancelled, so nothing was saved")
 
 // setup asks for the settings that the dashboard needs. Its functions reach the network.
@@ -38,10 +42,10 @@ type setup struct {
 }
 
 func runSetup(args []string) error {
-	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	port := fs.Int("port", 0, "Modbus TCP port to look for and save (default 502)")
-	unit := fs.Int("unit", 0, "Modbus unit-id to look for and save (default 1)")
+	fs := newFlags("setup")
+	defaults := config.Default()
+	port := fs.Int("port", 0, fmt.Sprintf("Modbus TCP port to look for and save (default %d)", defaults.Port))
+	unit := fs.Int("unit", 0, fmt.Sprintf("Modbus unit-id to look for and save (default %d)", defaults.UnitID))
 	configPath := fs.String("config", "", "Config file path (~/.config/sungrow-manager/config.yaml if unset)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -57,10 +61,8 @@ func runSetup(args []string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cannot read %s: %w", path, err)
 	}
-	c, err := resolveConfig(path, "", *port, *unit, 0, 0, "")
-	if err != nil {
-		return err
-	}
+	c := config.Overlay(config.Overlay(defaults, saved), config.FromEnv())
+	c = config.Overlay(c, config.Config{Port: *port, UnitID: uint8(*unit)})
 	s := setup{
 		in:            bufio.NewReader(os.Stdin),
 		out:           os.Stdout,
@@ -92,7 +94,7 @@ func runSetup(args []string) error {
 		return err
 	}
 	fmt.Printf("\nSaved to %s\n", path)
-	for _, name := range []string{"SUNGROW_HOST", "SUNGROW_PORT", "SUNGROW_UNIT", "SUNGROW_LOCATION", "SUNGROW_DAEMON", "SUNGROW_DAEMON_PASSWORD"} {
+	for _, name := range settingNames {
 		if os.Getenv(name) != "" {
 			fmt.Printf("%s is set on this computer and is used instead of what the file says.\n", name)
 		}
@@ -102,12 +104,12 @@ func runSetup(args []string) error {
 		option = fmt.Sprintf(" --config %q", path)
 	}
 	if c, err := config.LoadYAML(path); err == nil && c.Daemon.Address == config.ThisComputer {
-		fmt.Printf("Run 'sungrowctl serve%s' to start the daemon, or see the README to have it always running. On your other computers, run\n", option)
+		fmt.Printf("Run 'sungrowctl serve%s' to start the daemon, or see the README to have it always running.\n", option)
 		address := "this computer's address"
 		if _, port, err := net.SplitHostPort(c.Daemon.HostPort()); err == nil && c.Daemon.Listen != "" {
 			address += ", followed by :" + port
 		}
-		fmt.Printf("setup and enter %s, with this password: %s\n", address, c.Daemon.Password)
+		fmt.Printf("On your other computers, run setup and enter %s, with this password: %s\n", address, c.Daemon.Password)
 	}
 	fmt.Printf("Run 'sungrowctl dash%s' to open the dashboard.\n", option)
 	return nil
@@ -131,7 +133,8 @@ func (s setup) ask(saved config.Config) ([]config.Change, error) {
 		return nil, err
 	}
 	if location != saved.Forecast.Location {
-		changes = append(changes, config.Change{Path: []string{"forecast", "location"}, Value: location, Comment: &name})
+		change := config.Change{Path: []string{"forecast", "location"}, Value: location, Comment: &name}
+		changes = append(changes, change)
 	}
 	return changes, nil
 }
@@ -283,8 +286,8 @@ func (s setup) scanAll(networks []netip.Prefix) []discover.Inverter {
 // chooseHost returns nothing when there is no inverter or the user wants none of them.
 func (s setup) chooseHost(found []discover.Inverter) (string, error) {
 	if len(found) == 0 {
-		s.say("No inverter answered. Check that Modbus TCP is on and that no other dashboard is connected to it. You can also")
-		s.say("type its address, or a network to scan, such as 192.168.1.0/24.")
+		s.say("No inverter answered. Check that Modbus TCP is on and that no other dashboard is connected to it.")
+		s.say("You can also type its address, or a network to scan, such as 192.168.1.0/24.")
 		return "", nil
 	}
 	var choices []string
@@ -313,8 +316,8 @@ func (s setup) checkHost(host string) (string, error) {
 }
 
 func (s setup) askLocation(current string) (location, name string, err error) {
-	s.say("\nThe solar forecast needs a town. Its name is sent to Open-Meteo to find it. Guessing it instead shows your internet")
-	s.say("address to GeoJS.")
+	s.say("\nThe solar forecast needs a town. Its name is sent to Open-Meteo to find it.")
+	s.say("Guessing it instead shows your internet address to GeoJS.")
 	prompt := "Town (? to guess it from your internet connection, Enter to skip): "
 	if current != "" {
 		prompt = fmt.Sprintf("Town (? to guess it from your internet connection, - for no forecast, Enter to keep %s): ", current)

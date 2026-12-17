@@ -1,17 +1,19 @@
 package config
 
 import (
-	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+// ThisComputer is the address of a daemon that runs on the same computer.
+const ThisComputer = "127.0.0.1"
+
 const (
-	daemonPort = "8765"
-	// ThisComputer is the address of a daemon that runs on the same computer.
-	ThisComputer = "127.0.0.1"
+	daemonPort        = "8765"
+	minPasswordLength = 12
 )
 
 // Daemon holds the settings of the background service, and of the dashboards that get their data from it.
@@ -49,13 +51,15 @@ func (d Daemon) overlay(b Daemon) Daemon {
 
 // Validate checks what the daemon needs to run.
 func (d Daemon) Validate() error {
-	if len(d.Password) < 12 {
-		return errors.New("the daemon needs a password of at least 12 characters; run 'sungrowctl setup' and answer y to running the daemon on this computer, which creates one")
+	if len(d.Password) < minPasswordLength {
+		return fmt.Errorf("the daemon needs a password of at least %d characters; run 'sungrowctl setup' "+
+			"and answer y to running the daemon on this computer, which creates one", minPasswordLength)
 	}
 	return nil
 }
 
-// HostPort is the daemon's address with the usual port when it has none. On this computer it is where the daemon listens.
+// HostPort is the daemon's address with the usual port when it has none. On this computer it is where the daemon
+// listens.
 func (d Daemon) HostPort() string {
 	if host, port, err := net.SplitHostPort(d.Listen); err == nil && d.Address == ThisComputer {
 		if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {

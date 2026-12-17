@@ -10,46 +10,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"sungrow-manager/internal/config"
-	sg "sungrow-manager/internal/sungrow"
+	"sungrow-manager/internal/sungrow"
 )
-
-func flowMetrics(pv, load, export, battery float64) sg.Metrics {
-	return sg.Metrics{
-		PVPowerW: pv, HomeLoadW: load, ExportPowerW: export, GridPowerW: -export, BatteryPowerW: battery,
-		BatterySOCPercent: 75.6,
-		Valid: map[string]bool{"pv_power_w": true, "home_load_w": true, "export_power_w": true, "grid_power_w": true,
-			"battery_power_w": true, "battery_soc_percent": true},
-	}
-}
-
-func showing(metrics sg.Metrics) model {
-	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{m: metrics})
-	return next.(model)
-}
-
-func press(m model, key string) model {
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
-	return next.(model)
-}
-
-// arrows returns the positions along a line, counted from its outer end, that hold an arrow.
-func arrows(m model, n node) []int {
-	rows := strings.Split(m.View(), "\n")
-	var found []int
-	for i, p := range m.layout().linePath(n) {
-		row := []rune(rows[p.y])
-		if p.x < len(row) && strings.ContainsRune("▶◀▲▼", row[p.x]) {
-			found = append(found, i)
-		}
-	}
-	return found
-}
 
 func TestArrowsMoveWithThePower(t *testing.T) {
 	inward, outward, still := 1, -1, 0
 	for _, tc := range []struct {
 		name    string
-		metrics sg.Metrics
+		metrics sungrow.Metrics
 		want    [nodeCount]int // solar, battery, grid, home
 	}{
 		{"charging and exporting", flowMetrics(8000, 2000, 1000, -5000), [nodeCount]int{inward, outward, outward, outward}},
@@ -86,7 +54,7 @@ func TestArrowsMoveWithThePower(t *testing.T) {
 func TestArrowsPointWithThePower(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		metrics sg.Metrics
+		metrics sungrow.Metrics
 		want    map[node]rune
 	}{
 		{"battery to grid", flowMetrics(0, 1000, 4000, 5000), map[node]rune{battery: '▶', grid: '▶', home: '▼'}},
@@ -111,7 +79,7 @@ func TestMorePowerMovesFaster(t *testing.T) {
 		t.Error("the next frame was not scheduled")
 	}
 	if !(got[battery] > got[grid] && got[grid] > 0) {
-		t.Errorf("phase after one frame = %v", got)
+		t.Errorf("phase after one frame = %v, want the battery faster than the grid", got)
 	}
 }
 
@@ -146,21 +114,21 @@ func TestViewShowsTodaysEnergy(t *testing.T) {
 	rows := strings.Split(m.View(), "\n")
 	got := strings.Fields(rows[m.layout().totalsTop()+m.layout().totalsHeight/2])
 	if strings.Join(got, " ") != "│ 41.2 kWh │ — │ — │ — │ — │ — │" {
-		t.Errorf("today's row = %v", got)
+		t.Errorf("today's row = %v, want solar and then dashes", got)
 	}
 }
 
 func TestMissingReadingsAreNotShownAsZero(t *testing.T) {
-	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
-	for _, m := range []model{next.(model), press(next.(model), "d"), showing(sg.Metrics{})} {
+	next, _ := newModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
+	for _, m := range []model{next.(model), press(next.(model), "d"), showing(sungrow.Metrics{})} {
 		view := m.View()
 		if strings.Contains(view, "0 W") || strings.Contains(view, "0.0") || strings.Contains(view, "0%") ||
 			strings.Contains(view, "idle") || strings.Contains(view, "▶─") {
-			t.Errorf("view:\n%s", view)
+			t.Errorf("a missing reading is shown as a value:\n%s", view)
 		}
 	}
 	if view := next.View(); !strings.Contains(view, "inverter offline") || !strings.Contains(view, "○ offline") {
-		t.Errorf("view:\n%s", view)
+		t.Errorf("want the error and ○ offline:\n%s", view)
 	}
 }
 
@@ -188,7 +156,7 @@ func TestOldReadingIsNotLive(t *testing.T) {
 }
 
 func TestSlowReadsStayLive(t *testing.T) {
-	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000), took: 25 * time.Second})
+	next, _ := newModel(Source{}, config.Default()).Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000), took: 25 * time.Second})
 	m := next.(model)
 	m.lastUpdate = time.Now().Add(-27 * time.Second)
 	if !m.isLive() {
@@ -201,10 +169,10 @@ func TestSlowReadsStayLive(t *testing.T) {
 }
 
 func TestGoodReadRecoversFromFailure(t *testing.T) {
-	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
+	next, _ := newModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
 	next, _ = next.Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000)})
 	if view := next.View(); !strings.Contains(view, "● live") || strings.Contains(view, "inverter offline") {
-		t.Errorf("view:\n%s", view)
+		t.Errorf("want ● live and no error:\n%s", view)
 	}
 }
 
@@ -321,7 +289,7 @@ func TestChargeBarColors(t *testing.T) {
 		c := newCanvas(30, 1)
 		showing(metrics).drawCharge(c, point{}, 30)
 		if c[0][0] != (cell{'━', want}) || c[0][24] != (cell{'─', dimColor}) {
-			t.Errorf("%v%% bar runs from %v to %v", percent, c[0][0], c[0][24])
+			t.Errorf("%v%% bar runs from %v to %v, want %v and then dim", percent, c[0][0], c[0][24], want)
 		}
 	}
 }
@@ -392,7 +360,7 @@ func TestDiagramGrowsWithTheWindow(t *testing.T) {
 	if large.boxWidth <= small.boxWidth || large.boxHeight <= small.boxHeight ||
 		len(large.linePath(battery)) <= len(small.linePath(battery)) ||
 		len(large.linePath(solar)) <= len(small.linePath(solar)) {
-		t.Errorf("small %+v, large %+v", small, large)
+		t.Errorf("small %+v, large %+v, want larger boxes and longer lines", small, large)
 	}
 }
 
@@ -407,21 +375,34 @@ func TestPhaseWrapsWithoutAJump(t *testing.T) {
 func TestIdleThreshold(t *testing.T) {
 	m := showing(flowMetrics(49, 50, 0, 0))
 	if len(arrows(m, solar)) != 0 || len(arrows(m, home)) == 0 {
-		t.Errorf("49 W arrows %v, 50 W arrows %v", arrows(m, solar), arrows(m, home))
+		t.Errorf("49 W arrows %v, 50 W arrows %v, want none and some", arrows(m, solar), arrows(m, home))
 	}
+}
+
+// arrows returns the positions along a line, counted from its outer end, that hold an arrow.
+func arrows(m model, n node) []int {
+	rows := strings.Split(m.View(), "\n")
+	var found []int
+	for i, p := range m.layout().linePath(n) {
+		row := []rune(rows[p.y])
+		if p.x < len(row) && strings.ContainsRune("▶◀▲▼", row[p.x]) {
+			found = append(found, i)
+		}
+	}
+	return found
 }
 
 func TestOutOfRangeBatteryLevel(t *testing.T) {
 	metrics := flowMetrics(0, 0, 0, 0)
 	metrics.BatterySOCPercent = 6000
 	if view := showing(metrics).View(); !strings.Contains(view, "━━━━━━━━━━━━━━━━ 100%") {
-		t.Errorf("view:\n%s", view)
+		t.Errorf("want a full bar at 100%%:\n%s", view)
 	}
 }
 
 func TestLongErrorsAreReadable(t *testing.T) {
 	long := strings.Repeat("cannot connect ", 10) + "refused"
-	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New(long)})
+	next, _ := newModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New(long)})
 	if view := next.View(); !strings.Contains(view, "…") {
 		t.Errorf("nothing shows that the error is cut off:\n%s", view)
 	}
@@ -451,9 +432,15 @@ func TestViewFitsTheTerminal(t *testing.T) {
 	metrics.Notes = []string{strings.Repeat("a long failure ", 20)}
 	cfg := config.Default()
 	cfg.Host = strings.Repeat("inverter.", 12)
-	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 77, Height: 23}, {Width: 77, Height: 22}, {Width: 76, Height: 23}, {Width: 50, Height: 12}} {
+	for _, size := range []tea.WindowSizeMsg{
+		{Width: 80, Height: 24},
+		{Width: 77, Height: 23},
+		{Width: 77, Height: 22},
+		{Width: 76, Height: 23},
+		{Width: 50, Height: 12},
+	} {
 		for _, key := range []string{"", "d"} {
-			next, _ := NewModel(Source{}, cfg).Update(metricsMsg{m: metrics})
+			next, _ := newModel(Source{}, cfg).Update(metricsMsg{m: metrics})
 			next, _ = next.Update(size)
 			view := press(next.(model), key).View()
 			if lipgloss.Width(view) > size.Width || lipgloss.Height(view) > size.Height {
@@ -470,6 +457,11 @@ func TestViewFitsTheTerminal(t *testing.T) {
 	}
 }
 
+func press(m model, key string) model {
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	return next.(model)
+}
+
 func TestFormatPower(t *testing.T) {
 	for watts, want := range map[float64]string{-5000: "-5.0 kW", -20: "-20 W", 999: "999 W", 1500: "1.5 kW"} {
 		if got := formatPower(watts); got != want {
@@ -479,7 +471,7 @@ func TestFormatPower(t *testing.T) {
 }
 
 func TestPollsDoNotOverlap(t *testing.T) {
-	var m tea.Model = NewModel(Source{}, config.Default())
+	var m tea.Model = newModel(Source{}, config.Default())
 	refresh := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}
 	if _, cmd := m.Update(refresh); cmd != nil {
 		t.Error("refresh started a second read while the first was running")
@@ -523,7 +515,7 @@ func TestFramesStayInTheBackground(t *testing.T) {
 	m.drawNode(c, l, solar, m.nodes()[solar])
 	corner := l.corner(solar)
 	if frame, title := c[corner.y][corner.x], c[corner.y][corner.x+3]; frame.color != dimColor || title.color != solarColor {
-		t.Errorf("frame %v, title %v", frame, title)
+		t.Errorf("frame %v, title %v, want a dim frame and a solar title", frame, title)
 	}
 }
 
@@ -535,7 +527,21 @@ func TestGraphIsBoxed(t *testing.T) {
 		rows := strings.Split(m.View(), "\n")
 		top, bottom := rows[l.totalsTop()+l.totalsHeight+1], rows[l.height-l.bottom-1]
 		if !strings.HasPrefix(top, "╭─ Last 10 minutes ─") || !strings.HasPrefix(bottom, "╰──") || !strings.HasSuffix(bottom, "╯") {
-			t.Errorf("width %d:\n%s\n%s", width, top, bottom)
+			t.Errorf("width %d, want the title at the top and a whole border:\n%s\n%s", width, top, bottom)
 		}
+	}
+}
+
+func showing(metrics sungrow.Metrics) model {
+	next, _ := newModel(Source{}, config.Default()).Update(metricsMsg{m: metrics})
+	return next.(model)
+}
+
+func flowMetrics(pv, load, export, battery float64) sungrow.Metrics {
+	return sungrow.Metrics{
+		PVPowerW: pv, HomeLoadW: load, ExportPowerW: export, GridPowerW: -export, BatteryPowerW: battery,
+		BatterySOCPercent: 75.6,
+		Valid: map[string]bool{"pv_power_w": true, "home_load_w": true, "export_power_w": true, "grid_power_w": true,
+			"battery_power_w": true, "battery_soc_percent": true},
 	}
 }

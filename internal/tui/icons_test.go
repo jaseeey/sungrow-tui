@@ -10,11 +10,11 @@ import (
 func TestIconsAreTheSameSize(t *testing.T) {
 	for _, icon := range append(nodeIcons[:], inverterIcon) {
 		if len(icon) != 5 {
-			t.Errorf("%d rows: %v", len(icon), icon)
+			t.Errorf("%d rows: %v, want 5", len(icon), icon)
 		}
 		for _, row := range icon {
 			if len([]rune(row)) != iconWidth {
-				t.Errorf("%q is %d wide", row, len([]rune(row)))
+				t.Errorf("%q is %d wide, want %d", row, len([]rune(row)), iconWidth)
 			}
 		}
 	}
@@ -36,7 +36,7 @@ func TestIconsLeaveTheTextWhole(t *testing.T) {
 	for width := 110; width <= 160; width++ {
 		next, _ := using(flowMetrics(0, 12300, 0, 12300), at(18, 0)).Update(tea.WindowSizeMsg{Width: width, Height: 92})
 		if view := next.View(); !strings.Contains(view, "lasts until 19:40") || !strings.Contains(view, "76%") {
-			t.Fatalf("width %d:\n%s", width, view)
+			t.Fatalf("width %d, want the outlook and the level:\n%s", width, view)
 		}
 		for n := range nodeCount {
 			m := next.(model)

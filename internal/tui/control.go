@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	controlRetry  = 5 * time.Second
-	defaultPowerW = 1000
-	panelWidth    = 46
-	panelHeight   = 8
+	controlRetry    = 5 * time.Second
+	defaultPowerW   = 1000
+	defaultDuration = 30 * time.Minute
+	panelWidth      = 46
+	panelHeight     = 8
 )
 
 // The requests that can be in progress, as shown.
@@ -66,7 +67,8 @@ type panel struct {
 	action       control.Action
 	powerW       int
 	duration     time.Duration
-	limitW       int // zero until it has been read
+	limitW       int
+	isLimitKnown bool // it takes a moment to read
 	isConfirming bool
 }
 
@@ -123,7 +125,7 @@ func (m model) openPanel(action control.Action) (model, tea.Cmd) {
 		return m, nil
 	}
 	b.err = nil
-	b.panel = &panel{action: action, powerW: defaultPowerW, duration: 30 * time.Minute}
+	b.panel = &panel{action: action, powerW: defaultPowerW, duration: defaultDuration}
 	controller := b.controller
 	return m, func() tea.Msg {
 		limits, err := controller.Limits()
@@ -194,25 +196,8 @@ func durationStep(d time.Duration) time.Duration {
 
 func (p *panel) clampPower() {
 	p.powerW = max(p.powerW, control.MinPowerW)
-	if p.limitW > 0 {
+	if p.isLimitKnown {
 		p.powerW = min(p.powerW, p.limitW)
-	}
-}
-
-func (m model) stopSession() (model, tea.Cmd) {
-	return m.request(stopping, m.battery.controller.Stop)
-}
-
-// request runs one controller call, after the one in progress if there is one.
-func (m model) request(activity string, call func() (control.Status, error)) (model, tea.Cmd) {
-	if m.battery.activity != "" {
-		m.battery.queued = &request{activity, call}
-		return m, nil
-	}
-	m.battery.activity = activity
-	return m, func() tea.Msg {
-		status, err := call()
-		return controlMsg{status, err}
 	}
 }
 
@@ -248,7 +233,7 @@ func (m model) controlled(msg controlMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	if b.status.Session == nil {
-		m.quitting = true
+		m.isQuitting = true
 		return m, tea.Quit
 	}
 	if finished != stopping && b.isKnown {
@@ -267,7 +252,7 @@ func (m model) limited(msg limitsMsg) model {
 		return m
 	}
 	p := *b.panel
-	p.limitW = msg.limits.For(p.action)
+	p.limitW, p.isLimitKnown = msg.limits.For(p.action), true
 	p.clampPower()
 	b.panel = &p
 	return m
@@ -279,7 +264,7 @@ func (m model) quit() (model, tea.Cmd) {
 	hasSession := b.status.Session != nil || b.activity == starting || b.queued != nil
 	isUnsure := b.controller != nil && !b.isKnown // a session from before may be running
 	if b.shouldQuit || !hasSession && !isUnsure {
-		m.quitting = true
+		m.isQuitting = true
 		return m, tea.Quit
 	}
 	b.shouldQuit = true
@@ -289,6 +274,23 @@ func (m model) quit() (model, tea.Cmd) {
 		return m, nil // any session is stopped when this or the first check is done
 	}
 	return m.stopSession()
+}
+
+func (m model) stopSession() (model, tea.Cmd) {
+	return m.request(stopping, m.battery.controller.Stop)
+}
+
+// request runs one controller call, after the one in progress if there is one.
+func (m model) request(activity string, call func() (control.Status, error)) (model, tea.Cmd) {
+	if m.battery.activity != "" {
+		m.battery.queued = &request{activity, call}
+		return m, nil
+	}
+	m.battery.activity = activity
+	return m, func() tea.Msg {
+		status, err := call()
+		return controlMsg{status, err}
+	}
 }
 
 func (m model) drawPanel(c canvas) {
@@ -331,13 +333,6 @@ func firstLine(err error) string {
 	return line
 }
 
-func actionText(action control.Action) string {
-	if action == control.Charge {
-		return "Charging"
-	}
-	return "Discharging"
-}
-
 func settingText(s control.Setting) string {
 	if action := control.Action(s.Command); action == control.Charge || action == control.Discharge {
 		return fmt.Sprintf(": %s at %s", strings.ToLower(actionText(action)), formatPower(float64(s.PowerW)))
@@ -345,7 +340,14 @@ func settingText(s control.Setting) string {
 	return ""
 }
 
-func (p panel) draw(c canvas) {
+func actionText(action control.Action) string {
+	if action == control.Charge {
+		return "Charging"
+	}
+	return "Discharging"
+}
+
+func (p *panel) draw(c canvas) {
 	corner := point{max((len(c[0])-panelWidth)/2, 0), max((len(c)-panelHeight)/2, 0)}
 	title, color := "Charge battery", batteryColor
 	if p.action == control.Discharge {
@@ -356,7 +358,7 @@ func (p panel) draw(c canvas) {
 	}
 	c.box(corner, panelWidth, panelHeight, title, color, dimColor)
 	limit := "reading limit…"
-	if p.limitW > 0 {
+	if p.isLimitKnown {
 		limit = "max " + formatPower(float64(p.limitW))
 	}
 	keys := "enter continue   esc cancel"

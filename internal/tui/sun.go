@@ -38,32 +38,6 @@ func (m model) solarReturns(now time.Time) (at time.Time, isFromSun bool) {
 	return nextTimeOfDay(now, m.morning), false
 }
 
-// typicalWatts is what the home uses on average through a day, or zero when that is not known yet.
-func (m model) typicalWatts() float64 {
-	return m.forecast.outlook.TypicalUseKWh * 1000 / 24
-}
-
-// isSolarAhead reports whether solar can still run the home later today. In the afternoon it goes by what the panels
-// really make, and by whether the forecast has it clearing up.
-func (m model) isSolarAhead(now time.Time) bool {
-	day, _ := m.forecast.outlook.On(now)
-	noon := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location())
-	if day.HasSun() {
-		noon = day.Noon()
-	}
-	use := max(m.trend.home, idleWatts)
-	switch {
-	case m.trend.solar >= use && (!day.HasSun() || now.Before(day.Sunset)):
-		return true
-	case now.Before(noon):
-		return len(day.Curve) == 0 || day.BestAfter(now) >= m.typicalWatts()
-	case day.HasSun() && now.After(day.Sunset):
-		return false
-	}
-	expected := day.PowerAt(now)
-	return expected > 0 && day.BestAfter(now)*min(m.trend.solar/expected, 1) >= use
-}
-
 // sunText says what the sun is doing while there is no solar to spare, when the forecast has told when it rises.
 func (m model) sunText(now time.Time) (string, bool) {
 	day, _ := m.forecast.outlook.On(now)
@@ -97,4 +71,30 @@ func (m model) isToday(at, now time.Time) bool {
 // isSameDay compares days in the time zone of the first.
 func isSameDay(a, b time.Time) bool {
 	return a.Format(time.DateOnly) == b.In(a.Location()).Format(time.DateOnly)
+}
+
+// isSolarAhead reports whether solar can still run the home later today. In the afternoon it goes by what the panels
+// really make, and by whether the forecast has it clearing up.
+func (m model) isSolarAhead(now time.Time) bool {
+	day, _ := m.forecast.outlook.On(now)
+	noon := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location())
+	if day.HasSun() {
+		noon = day.Noon()
+	}
+	use := max(m.trend.home, idleWatts)
+	switch {
+	case m.trend.solar >= use && (!day.HasSun() || now.Before(day.Sunset)):
+		return true
+	case now.Before(noon):
+		return len(day.Curve) == 0 || day.BestAfter(now) >= m.typicalWatts()
+	case day.HasSun() && now.After(day.Sunset):
+		return false
+	}
+	expected := day.PowerAt(now)
+	return expected > 0 && day.BestAfter(now)*min(m.trend.solar/expected, 1) >= use
+}
+
+// typicalWatts is what the home uses on average through a day, or zero when that is not known yet.
+func (m model) typicalWatts() float64 {
+	return m.forecast.outlook.TypicalUseKWh * 1000 / 24
 }

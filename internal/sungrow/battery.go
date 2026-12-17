@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	mclient "sungrow-manager/internal/modbus"
+	"sungrow-manager/internal/modbus"
 )
 
 // Battery is what the inverter knows about the battery that rarely changes.
@@ -30,7 +30,7 @@ func (r *Reader) ReadBattery() (Battery, error) {
 		return Battery{}, err
 	}
 	reserve, err := readRegs(r.C.ReadHolding, regReservedSOC, 1)
-	if err != nil && !mclient.IsUnsupported(err) {
+	if err != nil && !modbus.IsUnsupported(err) {
 		return Battery{}, err
 	}
 	b := Battery{CapacityKWh: float64(U16(size, 0)) / 100, FloorPercent: float64(U16(minimum, 0)) / 10}

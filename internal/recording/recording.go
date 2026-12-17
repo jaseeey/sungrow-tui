@@ -1,5 +1,5 @@
-// Package recording keeps what the inverter and the weather did. The last hour is kept in detail in memory, and averages
-// over five minutes are kept for good in one file for each month.
+// Package recording keeps what the inverter and the weather did. The last hour is kept in detail in memory, and
+// averages over five minutes are kept for good in one file for each month.
 package recording
 
 import (
@@ -14,10 +14,12 @@ import (
 	"time"
 )
 
+// SlotLength is the time that each average covers.
+const SlotLength = 5 * time.Minute
+
 const (
-	slotLength   = 5 * time.Minute
 	detailLength = time.Hour
-	loadedDays   = 60 // of averages in memory, which is as far back as anything looks
+	loadedDays   = 60 // of averages in memory, more than anything looks back
 )
 
 // Sample is one reading, or the average of several. Values that were not known are nil.
@@ -82,16 +84,12 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) file(at time.Time) string {
-	return filepath.Join(s.dir, at.UTC().Format("history-2006-01.jsonl"))
-}
-
 // Add records a reading. The error is about saving the averages, which are still kept in memory.
 func (s *Store) Add(sample Sample) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var err error
-	if len(s.slot) > 0 && !s.slot[0].At.Truncate(slotLength).Equal(sample.At.Truncate(slotLength)) {
+	if len(s.slot) > 0 && !s.slot[0].At.Truncate(SlotLength).Equal(sample.At.Truncate(SlotLength)) {
 		err = s.flush()
 	}
 	s.slot = append(s.slot, sample)
@@ -137,33 +135,6 @@ func (s *Store) flush() error {
 	return nil
 }
 
-func average(samples []Sample) Sample {
-	last := samples[len(samples)-1]
-	out := Sample{Weather: last.Weather, Readings: len(samples)}
-	var offset time.Duration
-	totals, counts := make([]float64, len(out.averaged())), make([]float64, len(out.averaged()))
-	for _, s := range samples {
-		offset += s.At.Sub(samples[0].At)
-		if s.SolarKWh != nil {
-			out.SolarKWh = s.SolarKWh
-		}
-		for i, value := range s.averaged() {
-			if *value != nil {
-				totals[i] += **value
-				counts[i]++
-			}
-		}
-	}
-	for i, value := range out.averaged() {
-		if counts[i] > 0 {
-			mean := totals[i] / counts[i]
-			*value = &mean
-		}
-	}
-	out.At = samples[0].At.Add(offset / time.Duration(len(samples))).UTC().Truncate(time.Second)
-	return out
-}
-
 // appendLine adds a line to a file, starting a new one when the last was cut short.
 func appendLine(path string, line []byte) error {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
@@ -178,6 +149,10 @@ func appendLine(path string, line []byte) error {
 	}
 	_, err = file.Write(append(line, '\n'))
 	return errors.Join(err, file.Close())
+}
+
+func (s *Store) file(at time.Time) string {
+	return filepath.Join(s.dir, at.UTC().Format("history-2006-01.jsonl"))
 }
 
 // Averages returns the averages since a moment, oldest first.
@@ -208,4 +183,31 @@ func (s *Store) Since(since time.Time) []Sample {
 func after(samples []Sample, since time.Time) []Sample {
 	start, _ := slices.BinarySearchFunc(samples, since, func(a Sample, at time.Time) int { return a.At.Compare(at) })
 	return slices.Clone(samples[start:])
+}
+
+func average(samples []Sample) Sample {
+	last := samples[len(samples)-1]
+	out := Sample{Weather: last.Weather, Readings: len(samples)}
+	var offset time.Duration
+	totals, counts := make([]float64, len(out.averaged())), make([]float64, len(out.averaged()))
+	for _, s := range samples {
+		offset += s.At.Sub(samples[0].At)
+		if s.SolarKWh != nil {
+			out.SolarKWh = s.SolarKWh
+		}
+		for i, value := range s.averaged() {
+			if *value != nil {
+				totals[i] += **value
+				counts[i]++
+			}
+		}
+	}
+	for i, value := range out.averaged() {
+		if counts[i] > 0 {
+			mean := totals[i] / counts[i]
+			*value = &mean
+		}
+	}
+	out.At = samples[0].At.Add(offset / time.Duration(len(samples))).UTC().Truncate(time.Second)
+	return out
 }

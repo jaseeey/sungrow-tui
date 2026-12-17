@@ -1,3 +1,4 @@
+// Package tui is the full-screen dashboard.
 package tui
 
 import (
@@ -8,12 +9,13 @@ import (
 
 	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
-	sg "sungrow-manager/internal/sungrow"
+	"sungrow-manager/internal/sungrow"
 )
 
 const (
 	frameInterval = 100 * time.Millisecond
-	phaseCycle    = 6 * patternLength // whole patterns of every arrowGap, so wrapping the phase does not make the arrows jump
+	// Whole patterns of every arrowGap, so wrapping the phase does not make the arrows jump.
+	phaseCycle = 6 * patternLength
 )
 
 type tickMsg time.Time
@@ -21,15 +23,15 @@ type tickMsg time.Time
 type frameMsg struct{}
 
 type metricsMsg struct {
-	m    sg.Metrics
+	m    sungrow.Metrics
 	err  error
 	took time.Duration
 }
 
 // Inverter is where the readings come from: the inverter itself or a daemon that reads it.
 type Inverter interface {
-	ReadMetrics() (sg.Metrics, error)
-	ReadBattery() (sg.Battery, error)
+	ReadMetrics() (sungrow.Metrics, error)
+	ReadBattery() (sungrow.Battery, error)
 }
 
 // Source is where a dashboard gets its data. The forecast and the history are optional.
@@ -46,17 +48,17 @@ type model struct {
 	interval time.Duration
 	timeout  time.Duration
 
-	metrics    sg.Metrics
+	metrics    sungrow.Metrics
 	lastErr    error
 	lastUpdate time.Time
 	lastTook   time.Duration
 	width      int
 	height     int
-	fetching   bool // one read at a time: ticks and refreshes are skipped while it is set
-	quitting   bool
+	isFetching bool // one read at a time: ticks and refreshes are skipped while it is set
+	isQuitting bool
 	history    history
 
-	batteryInfo      sg.Battery // zero until it has been read
+	batteryInfo      sungrow.Battery // zero until it has been read
 	batteryInfoTried time.Time
 	lastControlled   time.Time // when the battery was last seen following a command
 	morning          time.Time // only the time of day counts
@@ -64,9 +66,9 @@ type model struct {
 	trend            sunTrend
 	importAlertW     float64
 
-	phase       [nodeCount]float64 // how far the arrows on each line have moved, in cells
-	isPaused    bool
-	showDetails bool
+	phase            [nodeCount]float64 // how far the arrows on each line have moved, in cells
+	isPaused         bool
+	isShowingDetails bool
 
 	battery   batteryControl
 	forecast  solarForecast
@@ -74,49 +76,41 @@ type model struct {
 	hasDaemon bool // one is set up, even when this dashboard goes around it
 }
 
-func NewModel(source Source, cfg config.Config) model {
+// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil.
+func RunDashboard(source Source, cfg config.Config, controller *control.Controller) error {
+	m := newModel(source, cfg)
+	if controller != nil { // a nil pointer in the interface would not be nil
+		m.battery.controller = controller
+	}
+	p := tea.NewProgram(m, tea.WithAltScreen())
+	_, err := p.Run()
+	return err
+}
+
+// newModel returns a dashboard that has not read anything yet.
+func newModel(source Source, cfg config.Config) model {
 	morning, _ := cfg.Dashboard.MorningTime() // checked when the command starts
 	return model{
-		reader:   source.Inverter,
-		name:     source.Name,
-		interval: cfg.Interval,
-		timeout:  cfg.Timeout,
-		fetching: true, // Init starts the first read
-
+		reader:         source.Inverter,
+		name:           source.Name,
+		interval:       cfg.Interval,
+		timeout:        cfg.Timeout,
+		isFetching:     true, // Init starts the first read
 		morning:        morning,
 		isMorningFixed: cfg.Dashboard.Morning != "",
 		importAlertW:   float64(cfg.Dashboard.ImportAlertW),
-
-		forecast:  solarForecast{service: source.Forecast},
-		recorded:  recordings{source: source.History},
-		hasDaemon: cfg.Daemon.Address != "",
+		forecast:       solarForecast{service: source.Forecast},
+		recorded:       recordings{source: source.History},
+		hasDaemon:      cfg.Daemon.Address != "",
 	}
 }
 
+// Init starts the first reading and the clocks.
 func (m model) Init() tea.Cmd {
 	return tea.Batch(m.fetchCmd(), m.tickCmd(), frameCmd())
 }
 
-func (m model) tickCmd() tea.Cmd {
-	d := m.interval
-	if d <= 0 {
-		d = 2 * time.Second
-	}
-	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
-}
-
-func (m model) fetchCmd() tea.Cmd {
-	return func() tea.Msg {
-		start := time.Now()
-		res, err := m.reader.ReadMetrics()
-		return metricsMsg{m: res, err: err, took: time.Since(start)}
-	}
-}
-
-func frameCmd() tea.Cmd {
-	return tea.Tick(frameInterval, func(time.Time) tea.Msg { return frameMsg{} })
-}
-
+// Update handles keys, the clocks and answers.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -132,7 +126,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "a", "A":
 			m.isPaused = !m.isPaused
 		case "d", "D":
-			m.showDetails = !m.showDetails
+			m.isShowingDetails = !m.isShowingDetails
 		case "g", "G":
 			return m.nextSpan()
 		}
@@ -151,13 +145,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case limitsMsg:
 		return m.limited(msg), nil
 	case metricsMsg:
-		m.fetching = false
+		m.isFetching = false
 		if msg.err != nil {
 			m.lastErr = msg.err
 		} else {
 			m.metrics = msg.m
 			m.lastErr = nil
-			m.lastUpdate = time.Now()
+			m.lastUpdate = time.Now().Round(0) // without the monotonic clock, which stops while the computer sleeps
 			m.lastTook = msg.took
 		}
 		next, readBattery := m.record().readBatteryInfo()
@@ -177,11 +171,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) startFetch() (model, tea.Cmd) {
-	if m.fetching {
+	if m.isFetching {
 		return m, nil
 	}
-	m.fetching = true
+	m.isFetching = true
 	return m, m.fetchCmd()
+}
+
+func (m model) fetchCmd() tea.Cmd {
+	return func() tea.Msg {
+		start := time.Now()
+		res, err := m.reader.ReadMetrics()
+		return metricsMsg{m: res, err: err, took: time.Since(start)}
+	}
+}
+
+func (m model) tickCmd() tea.Cmd {
+	return tea.Tick(m.interval, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
 // advanceArrows moves the arrows on every line that carries power, faster for more power.
@@ -202,13 +208,6 @@ func (m model) advanceArrows() model {
 	return m
 }
 
-// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil.
-func RunDashboard(source Source, cfg config.Config, controller *control.Controller) error {
-	m := NewModel(source, cfg)
-	if controller != nil { // a nil pointer in the interface would not be nil
-		m.battery.controller = controller
-	}
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	_, err := p.Run()
-	return err
+func frameCmd() tea.Cmd {
+	return tea.Tick(frameInterval, func(time.Time) tea.Msg { return frameMsg{} })
 }

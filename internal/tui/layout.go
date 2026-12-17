@@ -15,15 +15,16 @@ type layout struct {
 const (
 	toolbarHeight = 3
 	// From this height, today's totals have a blank row above and below them.
-	paddedHeight  = toolbarHeight + 1 + 6 + 2 + roomyRows + graphMinHeight
-	roomyRows     = 25 // what the diagram needs for large numbers and an inverter box
-	compactHeight = 4
-	roomyHeight   = 9
-	fullHubRows   = 31 // what it needs for an inverter box as large as the others
-	fullHubWidth  = 3*(boxTextWidth+4) + 2*minLineLength
-	minLineLength = 8
-	tallRows      = 37 // what it needs to space out the contents of the boxes as well
-	tallHeight    = 11
+	paddedHeight       = toolbarHeight + 1 + paddedTotalsHeight + 2 + roomyRows + graphMinHeight
+	roomyRows          = 25 // what the diagram needs for large numbers and an inverter box
+	compactHeight      = 4
+	paddedTotalsHeight = 6
+	roomyHeight        = 9
+	fullHubRows        = 31 // what it needs for an inverter box as large as the others
+	fullHubWidth       = 3*(boxTextWidth+4) + 2*minLineLength
+	minLineLength      = 8
+	tallRows           = 37 // what it needs to space out the contents of the boxes as well
+	tallHeight         = 11
 )
 
 func layoutFor(width, height int) layout {
@@ -32,7 +33,7 @@ func layoutFor(width, height int) layout {
 	if height >= graphMinWindowHeight {
 		l.top, l.bottom = l.top+1, l.bottom+1
 		if height >= paddedHeight {
-			l.totalsHeight = 6
+			l.totalsHeight = paddedTotalsHeight
 		}
 		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight-2)
 		if room := height - l.top - l.totalsHeight - l.bottom - roomyRows; room >= graphMinHeight {
@@ -54,12 +55,12 @@ func layoutFor(width, height int) layout {
 	return l
 }
 
-func (l layout) isRoomy() bool {
-	return l.boxHeight >= roomyHeight
-}
-
 func (l layout) hasIcons() bool {
 	return l.isRoomy() && l.boxWidth >= iconMinBoxWidth
+}
+
+func (l layout) isRoomy() bool {
+	return l.boxHeight >= roomyHeight
 }
 
 // spareRows is how many rows a box has above and below what a roomy one needs.
@@ -70,20 +71,6 @@ func (l layout) spareRows() int {
 // totalsTop is the first row of today's totals. The graph follows them after a blank row.
 func (l layout) totalsTop() int {
 	return l.height - l.graphHeight - l.totalsHeight - l.bottom
-}
-
-// corner is the top left of a node's box.
-func (l layout) corner(n node) point {
-	sideY := l.hub.y - l.boxHeight/2
-	switch n {
-	case solar:
-		return point{l.hub.x - l.boxWidth/2, l.top}
-	case home:
-		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - l.top + 1 - l.boxHeight}
-	case battery:
-		return point{0, sideY}
-	}
-	return point{l.width - l.boxWidth, sideY}
 }
 
 // linePath lists the cells from a node's box to the inverter, outermost first.
@@ -103,6 +90,20 @@ func (l layout) linePath(n node) []point {
 		path = append(path, p)
 	}
 	return path
+}
+
+// corner is the top left of a node's box.
+func (l layout) corner(n node) point {
+	sideY := l.hub.y - l.boxHeight/2
+	switch n {
+	case solar:
+		return point{l.hub.x - l.boxWidth/2, l.top}
+	case home:
+		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - l.top + 1 - l.boxHeight}
+	case battery:
+		return point{0, sideY}
+	}
+	return point{l.width - l.boxWidth, sideY}
 }
 
 // isInside stops a line at the edge of a window so small that its box already covers the inverter.

@@ -41,25 +41,13 @@ func (f *fakeRecorder) History(span time.Duration) ([]recording.Sample, error) {
 	return samples, nil
 }
 
-// recordedDashboard has had its first reading and the answer about what came before.
-func recordedDashboard(source *fakeRecorder) model {
-	var next tea.Model = NewModel(Source{Name: "through a daemon", History: source}, config.Default())
-	next, _ = next.Update(tea.WindowSizeMsg{Width: 140, Height: 50})
-	next, _ = next.Update(metricsMsg{m: flowMetrics(5000, 1000, 0, -4000)})
-	m := next.(model)
-	m.recorded.isLoading = false // the command was made by the reading and is made again here
-	m, fetch := m.refreshRecorded()
-	next, _ = m.Update(fetch())
-	return next.(model)
-}
-
 func TestGraphStartsWithWhatWasRecorded(t *testing.T) {
 	m := recordedDashboard(&fakeRecorder{})
 	if span := m.history[len(m.history)-1].at.Sub(m.history[0].at); span < 10*time.Minute {
-		t.Errorf("the graph starts with %v", span)
+		t.Errorf("the graph starts with %v, want at least 10 minutes", span)
 	}
 	if m.trend.at.Sub(m.trend.start) < 50*time.Minute {
-		t.Errorf("trend = %+v", m.trend)
+		t.Errorf("the trend spans %v, want at least 50 minutes", m.trend.at.Sub(m.trend.start))
 	}
 	for _, s := range m.history[1:] {
 		if s.watts[solar] != 5000 {
@@ -97,7 +85,7 @@ func TestGraphIgnoresALateAnswer(t *testing.T) {
 	late := fetchHour().(recordedMsg)
 	m, _ = m.nextSpan()
 	if m = m.gotRecorded(late); len(m.recorded.long) > 0 || !m.recorded.isLoading {
-		t.Errorf("recorded = %+v", m.recorded)
+		t.Errorf("recorded = %+v, want the late answer ignored and still loading", m.recorded)
 	}
 }
 
@@ -105,13 +93,14 @@ func TestGraphWithoutTheDaemon(t *testing.T) {
 	source := &fakeRecorder{err: errors.New("offline")}
 	m := recordedDashboard(source)
 	if m.recorded.isFilled || len(m.history) != 1 {
-		t.Errorf("recorded = %+v", m.recorded)
+		t.Errorf("filled %v with %d samples, want false with 1", m.recorded.isFilled, len(m.history))
 	}
 	m, fetch := m.nextSpan()
 	if m = m.gotRecorded(fetch().(recordedMsg)); !strings.Contains(m.View(), "Last hour (not available)") {
 		t.Error("the failure is not shown")
 	}
-	if m, fetch := showing(flowMetrics(0, 0, 0, 0)).nextSpan(); fetch != nil || m.recorded.chosen != 0 || strings.Contains(m.View(), "graph") {
+	m, fetch = showing(flowMetrics(0, 0, 0, 0)).nextSpan()
+	if fetch != nil || m.recorded.chosen != 0 || strings.Contains(m.View(), "graph") {
 		t.Error("there are longer graphs without a daemon")
 	}
 }
@@ -122,8 +111,16 @@ func TestRecordedGapsBreakTheLine(t *testing.T) {
 		apart    time.Duration
 		readings int
 		want     int
-	}{"readings": {10 * time.Second, 0, 2}, "missed readings": {5 * time.Minute, 0, 3}, "averages": {5 * time.Minute, 9, 2}, "missed averages": {15 * time.Minute, 9, 3}} {
-		samples := []recording.Sample{{At: at, SolarW: &watts, Readings: c.readings}, {At: at.Add(c.apart), SolarW: &watts, Readings: c.readings}}
+	}{
+		"readings":        {10 * time.Second, 0, 2},
+		"missed readings": {5 * time.Minute, 0, 3},
+		"averages":        {5 * time.Minute, 9, 2},
+		"missed averages": {15 * time.Minute, 9, 3},
+	} {
+		samples := []recording.Sample{
+			{At: at, SolarW: &watts, Readings: c.readings},
+			{At: at.Add(c.apart), SolarW: &watts, Readings: c.readings},
+		}
 		if h := fromRecorded(samples, time.Hour); len(h) != c.want {
 			t.Errorf("%s: %d samples, want %d", name, len(h), c.want)
 		}
@@ -133,7 +130,7 @@ func TestRecordedGapsBreakTheLine(t *testing.T) {
 func TestForecastGoesAwayWhenTheDaemonHasNone(t *testing.T) {
 	m := forecasting(forecast.Day{}, forecast.Day{}, 0).forecasted(forecastMsg{err: forecast.ErrOff})
 	if m.forecast.service != nil || m.forecastLines() != nil {
-		t.Errorf("forecast = %+v", m.forecast)
+		t.Errorf("forecast = %+v, want no service and no lines", m.forecast)
 	}
 }
 
@@ -150,10 +147,22 @@ func TestOldGraphsSayThatTheyAreOld(t *testing.T) {
 	}
 }
 
+// recordedDashboard has had its first reading and the answer about what came before.
+func recordedDashboard(source *fakeRecorder) model {
+	var next tea.Model = newModel(Source{Name: "through a daemon", History: source}, config.Default())
+	next, _ = next.Update(tea.WindowSizeMsg{Width: 140, Height: 50})
+	next, _ = next.Update(metricsMsg{m: flowMetrics(5000, 1000, 0, -4000)})
+	m := next.(model)
+	m.recorded.isLoading = false // the command was made by the reading and is made again here
+	m, fetch := m.refreshRecorded()
+	next, _ = m.Update(fetch())
+	return next.(model)
+}
+
 func TestToolbarShowsWhenTheInverterWasRead(t *testing.T) {
 	metrics := flowMetrics(5000, 1000, 0, -4000)
 	metrics.Timestamp = time.Now().Add(-25 * time.Second)
 	if _, detail, _ := showing(metrics).connectionText(); !strings.Contains(detail, metrics.Timestamp.Format(time.TimeOnly)) {
-		t.Errorf("detail = %q", detail)
+		t.Errorf("detail = %q, want the time %s", detail, metrics.Timestamp.Format(time.TimeOnly))
 	}
 }

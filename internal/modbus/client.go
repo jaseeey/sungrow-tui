@@ -1,3 +1,4 @@
+// Package modbus talks to an inverter over Modbus TCP.
 package modbus
 
 import (
@@ -16,13 +17,8 @@ import (
 // ErrConnect reports that no connection to the inverter could be opened.
 var ErrConnect = errors.New("cannot connect to inverter")
 
-type Client interface {
-	ReadInput(addr, qty uint16) ([]byte, error)
-	ReadHolding(addr, qty uint16) ([]byte, error)
-	Close() error
-}
-
-// TCPClient reads and writes registers over one Modbus TCP connection, opening it on demand. It is safe for concurrent use.
+// TCPClient reads and writes registers over one Modbus TCP connection, opening it on demand. It is safe for concurrent
+// use.
 type TCPClient struct {
 	dialTimeout time.Duration
 	mu          sync.Mutex // held for a whole request, so a retry cannot close a connection another is using
@@ -30,6 +26,7 @@ type TCPClient struct {
 	client      gx.Client
 }
 
+// NewTCPClient returns a client that is not connected yet.
 func NewTCPClient(host string, port int, unitID byte, dialTimeout, respTimeout time.Duration) *TCPClient {
 	h := gx.NewTCPClientHandler(net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)))
 	h.SlaveID = unitID
@@ -38,20 +35,12 @@ func NewTCPClient(host string, port int, unitID byte, dialTimeout, respTimeout t
 	return &TCPClient{dialTimeout: dialTimeout, handler: h, client: gx.NewClient(h)}
 }
 
-func (c *TCPClient) Connect() error {
-	ctx, cancel := context.WithTimeout(context.Background(), c.dialTimeout+c.handler.ConnectDelay)
-	defer cancel()
-	if err := c.handler.Connect(ctx); err != nil {
-		_ = c.handler.Close() // the deadline can pass after the dial, leaving the socket open
-		return fmt.Errorf("%w: %w", ErrConnect, err)
-	}
-	return nil
-}
-
+// ReadInput reads input registers.
 func (c *TCPClient) ReadInput(addr, qty uint16) ([]byte, error) {
 	return c.request(c.client.ReadInputRegisters, addr, qty)
 }
 
+// ReadHolding reads holding registers.
 func (c *TCPClient) ReadHolding(addr, qty uint16) ([]byte, error) {
 	return c.request(c.client.ReadHoldingRegisters, addr, qty)
 }
@@ -88,6 +77,17 @@ func (c *TCPClient) attempt(fn requestFunc, addr, qtyOrValue uint16) ([]byte, er
 	return b, err
 }
 
+// Connect opens the connection unless it is open.
+func (c *TCPClient) Connect() error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.dialTimeout+c.handler.ConnectDelay)
+	defer cancel()
+	if err := c.handler.Connect(ctx); err != nil {
+		_ = c.handler.Close() // the deadline can pass after the dial, leaving the socket open
+		return fmt.Errorf("%w: %w", ErrConnect, err)
+	}
+	return nil
+}
+
 // isException reports whether the inverter answered but refused the request, so the connection is still good.
 func isException(err error) bool {
 	var exception *gx.Error
@@ -99,6 +99,7 @@ func isTimeout(err error) bool {
 	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
+// Close drops the connection. The next request opens it again.
 func (c *TCPClient) Close() error {
 	return c.handler.Close()
 }

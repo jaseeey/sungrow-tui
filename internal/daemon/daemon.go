@@ -70,8 +70,17 @@ func New(inverter Inverter, location, dir string, interval time.Duration, log *s
 	if err != nil {
 		return nil, err
 	}
-	d := &Daemon{inverter: inverter, store: store, interval: interval, dir: dir, log: log, predictions: map[string]prediction{}}
-	d.metricsErr, d.batteryErr, d.outlookErr = errStarting, errStarting, errStarting
+	d := &Daemon{
+		inverter:    inverter,
+		store:       store,
+		interval:    interval,
+		dir:         dir,
+		log:         log,
+		predictions: map[string]prediction{},
+		metricsErr:  errStarting,
+		batteryErr:  errStarting,
+		outlookErr:  errStarting,
+	}
 	if location == "" {
 		d.outlookErr = forecast.ErrOff
 	} else {
@@ -246,13 +255,14 @@ func (d *Daemon) refreshForecast() error {
 	return err
 }
 
-// homeZone is this computer's time zone when it has the same time as the forecast, which does not know about daylight saving.
-func homeZone(forecast *time.Location, now time.Time) *time.Location {
-	_, there := now.In(forecast).Zone()
+// homeZone is this computer's time zone when it has the same time as the forecast, which does not know about daylight
+// saving.
+func homeZone(zone *time.Location, now time.Time) *time.Location {
+	_, there := now.In(zone).Zone()
 	if _, here := now.Local().Zone(); here == there {
 		return time.Local
 	}
-	return forecast
+	return zone
 }
 
 func (d *Daemon) reading() *forecast.Reading {
@@ -268,13 +278,14 @@ func (d *Daemon) reading() *forecast.Reading {
 	return reading
 }
 
-// madeToday is the last count of the day so far, or nothing around midnight, when the inverter may not have reset it yet.
+// madeToday is the last count of the day so far, or nothing around midnight, when the inverter may not have reset it
+// yet.
 func (d *Daemon) madeToday(now time.Time, zone *time.Location) forecast.Reading {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	today, at := now.In(zone), d.metricsAt.In(zone)
 	midnight := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, zone)
-	if !d.metrics.Valid["pv_today_kwh"] || at.Sub(midnight) < midnightSlop {
+	if !d.metrics.Valid["pv_today_kwh"] || at.Sub(midnight) < forecast.MidnightSlop {
 		return forecast.Reading{At: midnight}
 	}
 	return forecast.Reading{At: at, SolarKWh: d.metrics.PVTodayKWh}

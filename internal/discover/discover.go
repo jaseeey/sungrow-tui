@@ -47,12 +47,13 @@ func Networks() ([]netip.Prefix, error) {
 	}
 	var networks []netip.Prefix
 	for _, i := range interfaces {
-		if i.Flags&net.FlagRunning == 0 || i.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 || virtual.MatchString(i.Name) {
+		isPhysical := i.Flags&(net.FlagLoopback|net.FlagPointToPoint) == 0 && !virtual.MatchString(i.Name)
+		if i.Flags&net.FlagRunning == 0 || !isPhysical {
 			continue
 		}
 		addresses, err := i.Addrs()
 		if err != nil {
-			continue
+			continue // it may have gone since it was listed, and the others can still be scanned
 		}
 		for _, address := range addresses {
 			network, isUsable := networkOf(address.String())

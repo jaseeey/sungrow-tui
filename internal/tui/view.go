@@ -40,36 +40,19 @@ type nodeView struct {
 	in, out      string // what the node is doing when power runs towards or away from the inverter
 }
 
-func (m model) nodes() [nodeCount]nodeView {
-	d := m.metrics
-	return [nodeCount]nodeView{
-		solar:   {"Solar", "pv_power_w", solarColor, d.PVPowerW, "generating", "drawing"},
-		battery: {"Battery", "battery_power_w", batteryColor, d.BatteryPowerW, "discharging", "charging"},
-		grid:    {"Grid", "grid_power_w", gridColor, d.GridPowerW, "importing", "exporting"},
-		home:    {"Home", "home_load_w", homeColor, -d.HomeLoadW, "supplying", "using"},
-	}
-}
-
 // View draws the flow diagram, the details, or a plain list when the terminal is too small for the diagram.
 func (m model) View() string {
-	if m.quitting {
+	if m.isQuitting {
 		return ""
 	}
 	width, height := m.size()
 	switch {
-	case m.showDetails:
+	case m.isShowingDetails:
 		return m.listView(width, height, m.detailLines())
 	case width < flowMinWidth || height < flowMinHeight:
 		return m.listView(width, height, m.readingLines())
 	}
 	return m.flowView()
-}
-
-func (m model) size() (width, height int) {
-	if m.width <= 0 || m.height <= 0 {
-		return 80, 24
-	}
-	return m.width, m.height
 }
 
 func (m model) flowView() string {
@@ -94,71 +77,6 @@ func (m model) flowView() string {
 	m.drawKeys(c)
 	m.drawPanel(c)
 	return c.String()
-}
-
-func (m model) layout() layout {
-	return layoutFor(m.size())
-}
-
-// drawToolbar draws the inverter's name, what is going on, and how fresh the readings are. It loses its border in windows
-// too small to spare the rows.
-func (m model) drawToolbar(c canvas, message string, color lipgloss.Color) {
-	width := len(c[0])
-	title := "Sungrow " + m.name
-	status, detail, statusColor := m.connectionText()
-	statusWidth := utf8.RuneCountInString(status + detail)
-	if !hasToolbarBox(width, len(c)) {
-		c.text(0, 0, title, textColor)
-		c.text(width-statusWidth-2, 0, "  "+status, statusColor)
-		c.text(width-utf8.RuneCountInString(detail), 0, detail, dimColor)
-		c.text(0, 1, shortened(message, width), color)
-		return
-	}
-	title = shortened(title, width-6)
-	c.box(point{0, 0}, width, toolbarHeight, title, textColor, dimColor)
-	c.text(2, 1, shortened(message, width-statusWidth-6), color)
-	c.text(width-statusWidth-2, 1, status, statusColor)
-	c.text(width-utf8.RuneCountInString(detail)-2, 1, detail, dimColor)
-}
-
-func hasToolbarBox(width, height int) bool {
-	return width >= 50 && height >= 15
-}
-
-// connectionText is the state of the connection, with its color, and when the readings are from.
-func (m model) connectionText() (status, detail string, color lipgloss.Color) {
-	at := m.metrics.Timestamp // a daemon passes on a reading that it made a while ago
-	if at.IsZero() {
-		at = m.lastUpdate
-	}
-	switch {
-	case m.isLive():
-		return "● live", "  " + at.Format(time.TimeOnly), batteryColor
-	case !m.lastUpdate.IsZero():
-		return "○ offline", "  last reading " + at.Format(time.TimeOnly), errorColor
-	case m.lastErr != nil:
-		return "○ offline", "  no reading yet", errorColor
-	}
-	return "connecting…", "", dimColor
-}
-
-// shortened cuts text that does not fit, marking the cut.
-func shortened(text string, width int) string {
-	runes := []rune(text)
-	if len(runes) <= width {
-		return text
-	}
-	return string(runes[:max(width-1, 0)]) + "…"
-}
-
-// isLive reports whether the last reading is recent enough to stand for what is happening now. A read can take several
-// timeouts when some registers do not answer, so the next one is expected to take as long as the last.
-func (m model) isLive() bool {
-	return m.lastErr == nil && time.Since(m.lastUpdate) < m.staleAfter()
-}
-
-func (m model) staleAfter() time.Duration {
-	return m.interval + m.lastTook + 2*m.timeout
 }
 
 // drawLine draws a node's line to the inverter. Each arrow, and the stretch of line behind it, has the color of the
@@ -272,18 +190,6 @@ func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
 	c.centered(corner.x, corner.y+2, l.boxWidth, a.short, m.liveColor(text))
 }
 
-// drawLarge fills a box with a large number and a line of text, each on the given row of the box and beside any icon.
-func (m model) drawLarge(c canvas, l layout, corner point, numberRow, textRow int, number string, a advice, color lipgloss.Color) {
-	left, width := corner.x, l.boxWidth
-	if l.hasIcons() {
-		left, width = left+2+iconWidth, width-3-iconWidth
-	}
-	for i, row := range largeText(number) {
-		c.centered(left, corner.y+numberRow+i, width, row, m.liveColor(color))
-	}
-	c.centered(left, corner.y+textRow, width, a.text, m.liveColor(a.color))
-}
-
 // drawCharge draws the battery level as a bar, in red when it is low.
 func (m model) drawCharge(c canvas, at point, width int) {
 	m.drawBar(c, at, width, m.metrics.BatterySOCPercent, m.metrics.Valid["battery_soc_percent"], m.levelColor())
@@ -325,16 +231,18 @@ func (m model) drawInverter(c canvas, l layout) {
 	c.centered(corner.x, l.hub.y, width, power, m.liveColor(textColor))
 }
 
-// liveColor dims everything that shows a reading which is no longer current.
-func (m model) liveColor(color lipgloss.Color) lipgloss.Color {
-	if !m.isLive() {
-		return dimColor
+// drawLarge fills a box with a large number and a line of text, each on the given row of the box and beside any icon.
+func (m model) drawLarge(
+	c canvas, l layout, corner point, numberRow, textRow int, number string, a advice, color lipgloss.Color,
+) {
+	left, width := corner.x, l.boxWidth
+	if l.hasIcons() {
+		left, width = left+2+iconWidth, width-3-iconWidth
 	}
-	return color
-}
-
-func (m model) powerText(v nodeView) string {
-	return m.metrics.Text(v.field, formatPower(math.Abs(v.flow)))
+	for i, row := range largeText(number) {
+		c.centered(left, corner.y+numberRow+i, width, row, m.liveColor(color))
+	}
+	c.centered(left, corner.y+textRow, width, a.text, m.liveColor(a.color))
 }
 
 func (m model) stateText(v nodeView) string {
@@ -347,24 +255,6 @@ func (m model) stateText(v nodeView) string {
 		return v.in
 	}
 	return v.out
-}
-
-// percentBar splits a percentage into the parts of a bar that together fill the width.
-func percentBar(width int, percent float64, isKnown bool) (filled, empty, label string) {
-	if !isKnown {
-		return "", "", "—"
-	}
-	percent = min(max(percent, 0), 100)
-	length := width - len(" 100%")
-	count := int(math.Round(percent / 100 * float64(length)))
-	return strings.Repeat("━", count), strings.Repeat("─", length-count), fmt.Sprintf("%4.0f%%", percent)
-}
-
-func formatPower(watts float64) string {
-	if math.Abs(watts) >= 1000 {
-		return fmt.Sprintf("%.1f kW", watts/1000)
-	}
-	return fmt.Sprintf("%.0f W", watts)
 }
 
 func (m model) drawToday(c canvas, l layout) {
@@ -386,6 +276,14 @@ func (m model) drawToday(c canvas, l layout) {
 	}
 }
 
+// liveColor dims everything that shows a reading which is no longer current.
+func (m model) liveColor(color lipgloss.Color) lipgloss.Color {
+	if !m.isLive() {
+		return dimColor
+	}
+	return color
+}
+
 type labeled struct{ label, value string }
 
 func (m model) todayTotals() []labeled {
@@ -400,47 +298,6 @@ func (m model) todayTotals() []labeled {
 		{"Discharged", energy("battery_discharge_today_kwh", d.BatteryDischargeTodayKWh)},
 		{"Imported", energy("import_today_kwh", d.ImportTodayKWh)},
 		{"Exported", energy("export_today_kwh", d.ExportTodayKWh)},
-	}
-}
-
-// problems lists what went wrong with the last read, if anything.
-func (m model) problems() []string {
-	if m.lastErr != nil {
-		return strings.Split(m.lastErr.Error(), "\n")
-	}
-	return m.metrics.Notes
-}
-
-func (m model) drawKeys(c canvas) {
-	var keys []labeled
-	if b := m.battery; b.controller != nil {
-		if b.canStart() || !b.isKnown {
-			keys = append(keys, labeled{"c", "charge"}, labeled{"x", "discharge"})
-		} else {
-			keys = append(keys, labeled{"s", "stop"})
-		}
-	}
-	if m.showDetails {
-		keys = append(keys, labeled{"d", "diagram"})
-	} else {
-		keys = append(keys, labeled{"d", "details"})
-	}
-	if m.isPaused {
-		keys = append(keys, labeled{"a", "animate"})
-	} else {
-		keys = append(keys, labeled{"a", "pause"})
-	}
-	if m.recorded.source != nil && !m.showDetails && m.layout().graphHeight > 0 {
-		keys = append(keys, labeled{"g", "graph"})
-	}
-	x, y := 0, len(c)-1
-	if hasToolbarBox(len(c[0]), len(c)) {
-		x = 2
-	}
-	for _, key := range append(keys, labeled{"r", "refresh"}, labeled{"q", "quit"}) {
-		c.text(x, y, key.label, textColor)
-		c.text(x+2, y, key.value, dimColor)
-		x += len(key.value) + 5
 	}
 }
 
@@ -475,6 +332,119 @@ func (m model) listView(width, height int, lines []labeled) string {
 	return c.String()
 }
 
+// problems lists what went wrong with the last read, if anything.
+func (m model) problems() []string {
+	if m.lastErr != nil {
+		return strings.Split(m.lastErr.Error(), "\n")
+	}
+	return m.metrics.Notes
+}
+
+// drawToolbar draws the inverter's name, what is going on, and how fresh the readings are. It loses its border in
+// windows too small to spare the rows.
+func (m model) drawToolbar(c canvas, message string, color lipgloss.Color) {
+	width := len(c[0])
+	title := "Sungrow " + m.name
+	status, detail, statusColor := m.connectionText()
+	statusWidth := utf8.RuneCountInString(status + detail)
+	if !hasToolbarBox(width, len(c)) {
+		c.text(0, 0, title, textColor)
+		c.text(width-statusWidth-2, 0, "  "+status, statusColor)
+		c.text(width-utf8.RuneCountInString(detail), 0, detail, dimColor)
+		c.text(0, 1, shortened(message, width), color)
+		return
+	}
+	title = shortened(title, width-6)
+	c.box(point{0, 0}, width, toolbarHeight, title, textColor, dimColor)
+	c.text(2, 1, shortened(message, width-statusWidth-6), color)
+	c.text(width-statusWidth-2, 1, status, statusColor)
+	c.text(width-utf8.RuneCountInString(detail)-2, 1, detail, dimColor)
+}
+
+// connectionText is the state of the connection, with its color, and when the readings are from.
+func (m model) connectionText() (status, detail string, color lipgloss.Color) {
+	at := m.metrics.Timestamp // a daemon passes on a reading that it made a while ago
+	if at.IsZero() {
+		at = m.lastUpdate
+	}
+	switch {
+	case m.isLive():
+		return "● live", "  " + at.Format(time.TimeOnly), batteryColor
+	case !m.lastUpdate.IsZero():
+		return "○ offline", "  last reading " + at.Format(time.TimeOnly), errorColor
+	case m.lastErr != nil:
+		return "○ offline", "  no reading yet", errorColor
+	}
+	return "connecting…", "", dimColor
+}
+
+// isLive reports whether the last reading is recent enough to stand for what is happening now. A read can take several
+// timeouts when some registers do not answer, so the next one is expected to take as long as the last.
+func (m model) isLive() bool {
+	return m.lastErr == nil && time.Since(m.lastUpdate) < m.staleAfter()
+}
+
+func (m model) staleAfter() time.Duration {
+	return m.interval + m.lastTook + 2*m.timeout
+}
+
+// shortened cuts text that does not fit, marking the cut.
+func shortened(text string, width int) string {
+	runes := []rune(text)
+	if len(runes) <= width {
+		return text
+	}
+	return string(runes[:max(width-1, 0)]) + "…"
+}
+
+func (m model) drawKeys(c canvas) {
+	var keys []labeled
+	if b := m.battery; b.controller != nil {
+		if b.canStart() || !b.isKnown {
+			keys = append(keys, labeled{"c", "charge"}, labeled{"x", "discharge"})
+		} else {
+			keys = append(keys, labeled{"s", "stop"})
+		}
+	}
+	if m.isShowingDetails {
+		keys = append(keys, labeled{"d", "diagram"})
+	} else {
+		keys = append(keys, labeled{"d", "details"})
+	}
+	if m.isPaused {
+		keys = append(keys, labeled{"a", "animate"})
+	} else {
+		keys = append(keys, labeled{"a", "pause"})
+	}
+	if m.recorded.source != nil && !m.isShowingDetails && m.layout().graphHeight > 0 {
+		keys = append(keys, labeled{"g", "graph"})
+	}
+	x, y := 0, len(c)-1
+	if hasToolbarBox(len(c[0]), len(c)) {
+		x = 2
+	}
+	for _, key := range append(keys, labeled{"r", "refresh"}, labeled{"q", "quit"}) {
+		c.text(x, y, key.label, textColor)
+		c.text(x+2, y, key.value, dimColor)
+		x += len(key.value) + 5
+	}
+}
+
+func (m model) layout() layout {
+	return layoutFor(m.size())
+}
+
+func (m model) size() (width, height int) {
+	if m.width <= 0 || m.height <= 0 {
+		return 80, 24
+	}
+	return m.width, m.height
+}
+
+func hasToolbarBox(width, height int) bool {
+	return width >= 50 && height >= 15
+}
+
 func (m model) readingLines() []labeled {
 	var lines []labeled
 	for n, v := range m.nodes() {
@@ -484,19 +454,55 @@ func (m model) readingLines() []labeled {
 	return append(lines, labeled{"Battery level", filled + empty + percent})
 }
 
+func (m model) nodes() [nodeCount]nodeView {
+	d := m.metrics
+	return [nodeCount]nodeView{
+		solar:   {"Solar", "pv_power_w", solarColor, d.PVPowerW, "generating", "drawing"},
+		battery: {"Battery", "battery_power_w", batteryColor, d.BatteryPowerW, "discharging", "charging"},
+		grid:    {"Grid", "grid_power_w", gridColor, d.GridPowerW, "importing", "exporting"},
+		home:    {"Home", "home_load_w", homeColor, -d.HomeLoadW, "supplying", "using"},
+	}
+}
+
+func (m model) powerText(v nodeView) string {
+	return m.metrics.Text(v.field, formatPower(math.Abs(v.flow)))
+}
+
+// percentBar splits a percentage into the parts of a bar that together fill the width.
+func percentBar(width int, percent float64, isKnown bool) (filled, empty, label string) {
+	if !isKnown {
+		return "", "", "—"
+	}
+	percent = min(max(percent, 0), 100)
+	length := width - len(" 100%")
+	count := int(math.Round(percent / 100 * float64(length)))
+	return strings.Repeat("━", count), strings.Repeat("─", length-count), fmt.Sprintf("%4.0f%%", percent)
+}
+
 func (m model) detailLines() []labeled {
 	d := m.metrics
 	number := func(field, format string, v float64) string {
 		return d.Text(field, fmt.Sprintf(format, v))
 	}
+	tracker := func(n int, volts, amps float64) string {
+		voltage := number(fmt.Sprintf("mppt%d_voltage_v", n), "%.1f V", volts)
+		return voltage + "  " + number(fmt.Sprintf("mppt%d_current_a", n), "%.1f A", amps)
+	}
 	return append([]labeled{
-		{"String 1", number("mppt1_voltage_v", "%.1f V", d.MPPT1VoltageV) + "  " + number("mppt1_current_a", "%.1f A", d.MPPT1CurrentA)},
-		{"String 2", number("mppt2_voltage_v", "%.1f V", d.MPPT2VoltageV) + "  " + number("mppt2_current_a", "%.1f A", d.MPPT2CurrentA)},
-		{"String 3", number("mppt3_voltage_v", "%.1f V", d.MPPT3VoltageV) + "  " + number("mppt3_current_a", "%.1f A", d.MPPT3CurrentA)},
+		{"String 1", tracker(1, d.MPPT1VoltageV, d.MPPT1CurrentA)},
+		{"String 2", tracker(2, d.MPPT2VoltageV, d.MPPT2CurrentA)},
+		{"String 3", tracker(3, d.MPPT3VoltageV, d.MPPT3CurrentA)},
 		{"Battery level", number("battery_soc_percent", "%.1f%%", d.BatterySOCPercent)},
 		{"Battery voltage", number("battery_voltage_v", "%.1f V", d.BatteryVoltageV)},
 		{"Inverter power", d.Text("inverter_power_w", formatPower(d.InverterPowerW))},
 		{"Inverter loss", d.Text("inverter_loss_w", formatPower(d.InverterLossW))},
 		{"Reading every", m.interval.String()},
 	}, m.forecastLines()...)
+}
+
+func formatPower(watts float64) string {
+	if math.Abs(watts) >= 1000 {
+		return fmt.Sprintf("%.1f kW", watts/1000)
+	}
+	return fmt.Sprintf("%.0f W", watts)
 }

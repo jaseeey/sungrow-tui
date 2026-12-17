@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,27 +11,13 @@ import (
 
 	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
-	sg "sungrow-manager/internal/sungrow"
+	"sungrow-manager/internal/sungrow"
 )
-
-// using shows a home that has drawn the same power for ten minutes, up to the given time.
-func using(metrics sg.Metrics, now time.Time) model {
-	m := showing(metrics)
-	m.batteryInfo = sg.Battery{CapacityKWh: 30, FloorPercent: 5}
-	m.lastUpdate = now
-	m.history = steady(now.Add(-10*time.Minute), 10*time.Minute,
-		[nodeCount]float64{metrics.PVPowerW, metrics.BatteryPowerW, metrics.GridPowerW, metrics.HomeLoadW})
-	return m
-}
-
-func at(hour, minute int) time.Time {
-	return time.Date(2026, 12, 17, hour, minute, 0, 0, time.Local)
-}
 
 func TestSpareSolar(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		metrics       sg.Metrics
+		metrics       sungrow.Metrics
 		text, compact string
 	}{
 		{"exporting", flowMetrics(13251, 6252, 6535, 0), "6.5 kW spare", "6.5 kW spare (49%)"},
@@ -53,7 +40,7 @@ func TestSpareSolar(t *testing.T) {
 	}
 	metrics.Valid["battery_soc_percent"] = false
 	if watts, _, _ := showing(metrics).spareSolar(); watts != 4000 {
-		t.Errorf("without a battery: %v W spare", watts)
+		t.Errorf("without a battery: %v W spare, want 4000", watts)
 	}
 }
 
@@ -70,20 +57,36 @@ func TestImportWarning(t *testing.T) {
 		{"half a minute", steady(now, 30*time.Second, importing), true},
 		{"a short burst", steady(now, 28*time.Second, importing), false},
 		{"below the threshold", steady(now, time.Minute, quiet), false},
-		{"only just started", append(steady(now, time.Minute, quiet), steady(now.Add(62*time.Second), 10*time.Second, importing)...), false},
+		{"only just started", slices.Concat(
+			steady(now, time.Minute, quiet),
+			steady(now.Add(62*time.Second), 10*time.Second, importing),
+		), false},
 		{"stopped", append(steady(now, time.Minute, importing), sample{now.Add(62 * time.Second), quiet, 50}), false},
 		{"charging from the grid", steady(now, time.Minute, charging), false},
-		{"one failed read", append(append(steady(now, 20*time.Second, importing), missed(now.Add(22*time.Second))), steady(now.Add(24*time.Second), 20*time.Second, importing)...), true},
-		{"before and after a sleep", append(steady(now, 10*time.Second, importing), steady(now.Add(time.Hour), 10*time.Second, importing)...), false},
-		{"after a long outage", append(append(history{{now, importing, 50}}, outage(now.Add(6*time.Second), 5*time.Minute)...),
-			sample{now.Add(306 * time.Second), importing, 50}), false},
-		{"one slow read", append(steady(now, 20*time.Second, importing), steady(now.Add(40*time.Second), 4*time.Second, importing)...), true},
+		{"one failed read", slices.Concat(
+			steady(now, 20*time.Second, importing),
+			history{missed(now.Add(22 * time.Second))},
+			steady(now.Add(24*time.Second), 20*time.Second, importing),
+		), true},
+		{"before and after a sleep", slices.Concat(
+			steady(now, 10*time.Second, importing),
+			steady(now.Add(time.Hour), 10*time.Second, importing),
+		), false},
+		{"after a long outage", slices.Concat(
+			history{{now, importing, 50}},
+			outage(now.Add(6*time.Second), 5*time.Minute),
+			history{{now.Add(306 * time.Second), importing, 50}},
+		), false},
+		{"one slow read", slices.Concat(
+			steady(now, 20*time.Second, importing),
+			steady(now.Add(40*time.Second), 4*time.Second, importing),
+		), true},
 		{"nothing yet", nil, false},
 	} {
 		m := showing(flowMetrics(0, 1000, -1000, 0))
 		m.history = tc.h
 		if got := m.isImportHigh(); got != tc.want {
-			t.Errorf("%s: warning = %v", tc.name, got)
+			t.Errorf("%s: warning = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -124,7 +127,7 @@ func TestBatteryOutlook(t *testing.T) {
 func TestBatteryOutlookIsHiddenWhenItMeansNothing(t *testing.T) {
 	evening := func() model { return using(flowMetrics(0, 4000, 0, 4000), at(18, 0)) }
 	for name, change := range map[string]func(*model){
-		"size unknown":         func(m *model) { m.batteryInfo = sg.Battery{} },
+		"size unknown":         func(m *model) { m.batteryInfo = sungrow.Battery{} },
 		"level unknown":        func(m *model) { m.metrics.Valid["battery_soc_percent"] = false },
 		"at its floor":         func(m *model) { m.metrics.BatterySOCPercent = 5 },
 		"charging":             func(m *model) { m.metrics.BatteryPowerW = -1000 },
@@ -134,7 +137,7 @@ func TestBatteryOutlookIsHiddenWhenItMeansNothing(t *testing.T) {
 		m := evening()
 		change(&m)
 		if a, isKnown := m.batteryOutlook(); isKnown {
-			t.Errorf("%s: %+v", name, a)
+			t.Errorf("%s: %+v, want it unknown", name, a)
 		}
 	}
 	if _, isKnown := evening().batteryOutlook(); !isKnown {
@@ -173,7 +176,7 @@ func TestWarningsColorTheFrame(t *testing.T) {
 }
 
 func TestAdviceFitsTheSmallestBoxes(t *testing.T) {
-	for _, metrics := range []sg.Metrics{flowMetrics(19900, 0, 19900, 0), flowMetrics(0, 12300, 0, 12300)} {
+	for _, metrics := range []sungrow.Metrics{flowMetrics(19900, 0, 19900, 0), flowMetrics(0, 12300, 0, 12300)} {
 		m := using(metrics, at(18, 0))
 		for _, n := range []node{solar, battery} {
 			v := m.nodes()[n]
@@ -190,7 +193,7 @@ func TestAdviceFitsTheSmallestBoxes(t *testing.T) {
 
 func TestBatterySizeIsReadOnceAndRetried(t *testing.T) {
 	m := showing(flowMetrics(0, 0, 0, 0))
-	m.reader = &sg.Reader{}
+	m.reader = &sungrow.Reader{}
 	m, cmd := m.readBatteryInfo()
 	if cmd == nil {
 		t.Fatal("not read after the first reading")
@@ -202,7 +205,7 @@ func TestBatterySizeIsReadOnceAndRetried(t *testing.T) {
 	if _, cmd = m.readBatteryInfo(); cmd == nil {
 		t.Error("not tried again after a failure")
 	}
-	next, _ := m.Update(batteryInfoMsg{battery: sg.Battery{CapacityKWh: 10}})
+	next, _ := m.Update(batteryInfoMsg{battery: sungrow.Battery{CapacityKWh: 10}})
 	if _, cmd = next.(model).readBatteryInfo(); cmd != nil {
 		t.Error("read again after it succeeded")
 	}
@@ -222,7 +225,7 @@ func TestBatteryOutlookForgetsCommands(t *testing.T) {
 	m = next.(model)
 	m.battery.status.Session = nil
 	if got := m.recentDischarge(time.Now()); got != 0 {
-		t.Errorf("average = %v W straight after a command", got)
+		t.Errorf("average = %v W straight after a command, want 0", got)
 	}
 	time.Sleep(time.Millisecond)
 	next, _ = m.Update(metricsMsg{m: flowMetrics(0, 500, 0, 500)})
@@ -232,7 +235,8 @@ func TestBatteryOutlookForgetsCommands(t *testing.T) {
 }
 
 func TestReadingsLeadToTheBatterySize(t *testing.T) {
-	if _, cmd := NewModel(Source{Inverter: &sg.Reader{}}, config.Default()).Update(metricsMsg{m: flowMetrics(0, 0, 0, 0)}); cmd == nil {
+	m := newModel(Source{Inverter: &sungrow.Reader{}}, config.Default())
+	if _, cmd := m.Update(metricsMsg{m: flowMetrics(0, 0, 0, 0)}); cmd == nil {
 		t.Error("the battery's size is never read")
 	}
 }
@@ -240,8 +244,8 @@ func TestReadingsLeadToTheBatterySize(t *testing.T) {
 func TestDashboardSettingsAreUsed(t *testing.T) {
 	cfg := config.Default()
 	cfg.Dashboard = config.Dashboard{Morning: "05:45", ImportAlertW: 750}
-	if m := NewModel(Source{}, cfg); m.morning.Format("15:04") != "05:45" || m.importAlertW != 750 {
-		t.Errorf("morning %v, import alert %v", m.morning, m.importAlertW)
+	if m := newModel(Source{}, cfg); m.morning.Format("15:04") != "05:45" || m.importAlertW != 750 {
+		t.Errorf("morning %v, import alert %v, want 05:45 and 750", m.morning, m.importAlertW)
 	}
 }
 
@@ -252,6 +256,20 @@ func TestBatteryFrameWarnsInTheEvening(t *testing.T) {
 	c := newCanvas(l.width, l.height)
 	m.drawNode(c, l, battery, m.nodes()[battery])
 	if corner := l.corner(battery); c[corner.y][corner.x].color != solarColor {
-		t.Errorf("frame is %q", c[corner.y][corner.x].color)
+		t.Errorf("frame is %q, want %q", c[corner.y][corner.x].color, solarColor)
 	}
+}
+
+// using shows a home that has drawn the same power for ten minutes, up to the given time.
+func using(metrics sungrow.Metrics, now time.Time) model {
+	m := showing(metrics)
+	m.batteryInfo = sungrow.Battery{CapacityKWh: 30, FloorPercent: 5}
+	m.lastUpdate = now
+	m.history = steady(now.Add(-10*time.Minute), 10*time.Minute,
+		[nodeCount]float64{metrics.PVPowerW, metrics.BatteryPowerW, metrics.GridPowerW, metrics.HomeLoadW})
+	return m
+}
+
+func at(hour, minute int) time.Time {
+	return time.Date(2026, 12, 17, hour, minute, 0, 0, time.Local)
 }

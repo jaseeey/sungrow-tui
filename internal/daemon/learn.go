@@ -15,9 +15,8 @@ const (
 	usualSun       = 1.0 // kWh/m²
 	usualSlots     = 24.0
 	usualDays      = 3.0
-	fullDay        = 250              // averages out of 288 before the total of a day is trusted
-	midnightSlop   = 70 * time.Minute // the inverter's clock may ignore daylight saving
-	slotHours      = 5.0 / 60
+	fullDay        = 250 // averages out of 288 before the total of a day is trusted
+	slotHours      = float64(recording.SlotLength) / float64(time.Hour)
 	predictAfter   = 18 // o'clock, for the next day
 	dateFormat     = time.DateOnly
 	minCorrection  = 0.5
@@ -26,6 +25,12 @@ const (
 	hotAbove       = 24.0   // °C, when homes start to cool
 	coldBelow      = 16.0   // °C, when homes start to heat
 	usualWarmth    = 5000.0 // °C² before use is taken to follow the temperature, which is a few days that differ
+)
+
+// The kinds of day that habits tell apart.
+const (
+	weekday = iota
+	weekend
 )
 
 // habits is what the recordings say about the home and its panels.
@@ -75,7 +80,7 @@ func learn(samples []recording.Sample, zone, homeZone *time.Location) habits {
 		date := at.Format(dateFormat)
 		recorded[date]++
 		midnight := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, zone)
-		if s.SolarKWh != nil && at.Sub(midnight) > midnightSlop {
+		if s.SolarKWh != nil && at.Sub(midnight) > forecast.MidnightSlop {
 			made[date] = max(made[date], *s.SolarKWh)
 		}
 	}
@@ -89,7 +94,7 @@ func learn(samples []recording.Sample, zone, homeZone *time.Location) habits {
 		if h.hasYield {
 			h.yield[hour] = (solar[hour] + usualSun*allSolar/allSun) / (sun[hour] + usualSun)
 		}
-		h.hasUse = h.hasUse && count[0][hour]+count[1][hour] > 0
+		h.hasUse = h.hasUse && count[weekday][hour]+count[weekend][hour] > 0
 	}
 	h.use = usualByHour(use, count)
 	h.heat = learnSensitivity(samples, homeZone, degreesHot)
@@ -97,21 +102,12 @@ func learn(samples []recording.Sample, zone, homeZone *time.Location) habits {
 	return h
 }
 
-// usualByHour averages totals for weekdays and weekends, which stay close to each other until enough was seen of both.
-func usualByHour(totals, count [2][24]float64) (usual [2][24]float64) {
-	for hour := range 24 {
-		both := (totals[0][hour] + totals[1][hour]) / max(count[0][hour]+count[1][hour], 1)
-		for kind := range usual {
-			usual[kind][hour] = (totals[kind][hour] + usualSlots*both) / (count[kind][hour] + usualSlots)
-		}
-	}
-	return usual
-}
-
 // learnSensitivity compares the use at the same hour on days of the same kind with different temperatures.
 func learnSensitivity(samples []recording.Sample, zone *time.Location, degrees func(celsius float64) float64) sensitivity {
 	var use, warmth, count [2][24]float64
-	known := slices.DeleteFunc(slices.Clone(samples), func(s recording.Sample) bool { return s.HomeW == nil || s.TemperatureC == nil })
+	known := slices.DeleteFunc(slices.Clone(samples), func(s recording.Sample) bool {
+		return s.HomeW == nil || s.TemperatureC == nil
+	})
 	for _, s := range known {
 		at := s.At.In(zone)
 		kind, hour := dayKind(at), at.Hour()
@@ -130,24 +126,22 @@ func learnSensitivity(samples []recording.Sample, zone *time.Location, degrees f
 	return sensitivity{watts: max(together/(spread+usualWarmth), 0), usual: usualByHour(warmth, count)}
 }
 
-func degreesHot(celsius float64) float64 {
-	return max(celsius-hotAbove, 0)
-}
-
-func degreesCold(celsius float64) float64 {
-	return max(coldBelow-celsius, 0)
-}
-
-func dayKind(at time.Time) int {
-	if at.Weekday() == time.Saturday || at.Weekday() == time.Sunday {
-		return 1
+// usualByHour averages totals for weekdays and weekends, which stay close to each other until enough was seen of both.
+func usualByHour(totals, count [2][24]float64) (usual [2][24]float64) {
+	for hour := range 24 {
+		both := (totals[weekday][hour] + totals[weekend][hour]) / max(count[weekday][hour]+count[weekend][hour], 1)
+		for kind := range usual {
+			usual[kind][hour] = (totals[kind][hour] + usualSlots*both) / (count[kind][hour] + usualSlots)
+		}
 	}
-	return 0
+	return usual
 }
 
 // improve replaces the estimates of a forecast with ones that go by the habits. The predictions are its own earlier
 // ones, by date, which it corrects for and adds to. What was made is the last reading of today, if there is one.
-func improve(o forecast.Outlook, h habits, predictions map[string]prediction, made forecast.Reading, now time.Time) forecast.Outlook {
+func improve(
+	o forecast.Outlook, h habits, predictions map[string]prediction, made forecast.Reading, now time.Time,
+) forecast.Outlook {
 	now = now.In(o.Zone)
 	today, tomorrow := now.Format(dateFormat), now.AddDate(0, 0, 1).Format(dateFormat)
 	o.Days = slices.Clone(o.Days)
@@ -164,10 +158,11 @@ func improve(o forecast.Outlook, h habits, predictions map[string]prediction, ma
 			day.Curve = nil
 			for _, p := range day.Sunlight {
 				hour := p.At.In(o.Zone).Hour()
-				expected.Sunlight[hour] += p.Watts / 1000
+				expected.Sunlight[hour] += p.Value / 1000
 				// The forecast gets better as the hour comes closer, so less of it has to be corrected.
 				weight := min(max(p.At.Sub(now).Hours()/correctedHours, 0), 1)
-				day.Curve = append(day.Curve, forecast.Point{At: p.At, Watts: p.Watts * h.yield[hour] * (1 + (factor-1)*weight)})
+				watts := p.Value * h.yield[hour] * (1 + (factor-1)*weight)
+				day.Curve = append(day.Curve, forecast.Point{At: p.At, Value: watts})
 			}
 			day.SolarKWh = energy(day.Curve, midnight)
 			if day.Date == today {
@@ -187,24 +182,24 @@ func improve(o forecast.Outlook, h habits, predictions map[string]prediction, ma
 					watts += h.cold.watts * (degreesCold(celsius) - h.cold.usual[kind][hour])
 					watts = max(watts, 0)
 				}
-				day.Use = append(day.Use, forecast.Point{At: at, Watts: watts})
+				day.Use = append(day.Use, forecast.Point{At: at, Value: watts})
 				day.UseKWh += watts / 1000
 			}
 		}
 	}
 	if h.hasUse {
-		var weekday, weekend float64
+		var weekdayKWh, weekendKWh float64
 		for hour := range 24 {
-			weekday += h.use[0][hour] / 1000
-			weekend += h.use[1][hour] / 1000
+			weekdayKWh += h.use[weekday][hour] / 1000
+			weekendKWh += h.use[weekend][hour] / 1000
 		}
-		o.TypicalUseKWh = (5*weekday + 2*weekend) / 7
+		o.TypicalUseKWh = (5*weekdayKWh + 2*weekendKWh) / 7
 	}
 	return o
 }
 
-// correction is how much more or less was made than predicted the day before, mostly going by days with the same kind of
-// weather. It starts at 1 and takes days to move.
+// correction is how much more or less was made than predicted the day before, mostly going by days with the same kind
+// of weather. It starts at 1 and takes days to move.
 func correction(predictions map[string]prediction, h habits, kind forecast.Kind) float64 {
 	var all, alike struct{ predicted, actual, days float64 }
 	for date, p := range predictions {
@@ -238,7 +233,22 @@ func energy(curve []forecast.Point, after time.Time) float64 {
 	var total float64
 	for _, p := range curve {
 		left := min(max(p.At.Add(30*time.Minute).Sub(after).Hours(), 0), 1)
-		total += p.Watts / 1000 * left
+		total += p.Value / 1000 * left
 	}
 	return total
+}
+
+func dayKind(at time.Time) int {
+	if at.Weekday() == time.Saturday || at.Weekday() == time.Sunday {
+		return weekend
+	}
+	return weekday
+}
+
+func degreesHot(celsius float64) float64 {
+	return max(celsius-hotAbove, 0)
+}
+
+func degreesCold(celsius float64) float64 {
+	return max(coldBelow-celsius, 0)
 }

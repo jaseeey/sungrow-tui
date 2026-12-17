@@ -129,7 +129,8 @@ func set(section *yaml.Node, path []string, change Change) error {
 		}
 	}
 	if at < 0 {
-		section.Content = append(section.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: path[0]}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"})
+		key, empty := &yaml.Node{Kind: yaml.ScalarNode, Value: path[0]}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}
+		section.Content = append(section.Content, key, empty)
 		at = len(section.Content) - 1
 	}
 	old := section.Content[at]

@@ -1,7 +1,7 @@
 // Package forecast estimates how much solar energy to expect from the weather forecast.
 //
-// It learns how much the panels make for the sunlight there was, so it needs to know nothing about them. The location is
-// rounded before it is sent anywhere.
+// It learns how much the panels make for the sunlight there was, so it needs to know nothing about them. The location
+// is rounded before it is sent anywhere.
 package forecast
 
 import (
@@ -15,19 +15,22 @@ import (
 	"time"
 )
 
+// MidnightSlop is how far from midnight the inverter's counters may reset, as its clock may ignore daylight saving.
+const MidnightSlop = 70 * time.Minute
+
 const (
-	keptDays     = 14
-	minSun       = 1.0  // kWh/m² in all before the panels are judged by it
-	minUseHours  = 20.0 // of the day before it stands for a whole day, as most homes use more in the evening
-	dateFormat   = "2006-01-02"
-	midnightSlop = 70 * time.Minute // the inverter's clock may ignore daylight saving, so its counters may reset this far from midnight
+	keptDays    = 14
+	minSun      = 1.0  // kWh/m² in all before the panels are judged by it
+	minUseHours = 20.0 // of the day before it stands for a whole day, as most homes use more in the evening
+	dateFormat  = time.DateOnly
 )
 
 // ErrOff reports that no location is set, so there is no forecast.
 var ErrOff = errors.New("no location is set for the forecast")
 
 // ErrLocation reports that the location is not a known place. Errors leave out the location itself.
-var ErrLocation = errors.New("cannot find the forecast location: use a town with its full state or country, or a latitude and longitude")
+var ErrLocation = errors.New("cannot find the forecast location: " +
+	"use a town with its full state or country, or a latitude and longitude")
 
 // Reading is what the inverter has counted since midnight. The home's use is nil when it is not known.
 type Reading struct {
@@ -68,6 +71,7 @@ type outlookJSON struct {
 	Zone int // seconds east of UTC
 }
 
+// MarshalJSON writes the time zone as its current offset.
 func (o Outlook) MarshalJSON() ([]byte, error) {
 	out := outlookJSON{outlookFields: outlookFields(o)}
 	if o.Zone != nil {
@@ -76,6 +80,7 @@ func (o Outlook) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// UnmarshalJSON reads what MarshalJSON writes.
 func (o *Outlook) UnmarshalJSON(b []byte) error {
 	var in outlookJSON
 	if err := json.Unmarshal(b, &in); err != nil {
@@ -134,23 +139,6 @@ func New(location, path string) *Service {
 	return s
 }
 
-// recall adds what is saved, which another dashboard may have added to. It is learned again when it cannot be read.
-func (s *Service) recall() {
-	var saved memory
-	b, err := os.ReadFile(s.path)
-	if err != nil || json.Unmarshal(b, &saved) != nil {
-		return
-	}
-	if s.memory.Place == nil && saved.Query == s.location {
-		s.memory.Place = saved.Place
-	}
-	for date, r := range saved.Days {
-		if r.At.After(s.memory.Days[date].At) {
-			s.memory.Days[date] = r
-		}
-	}
-}
-
 // MemoryPath is where what is learned about one inverter is kept.
 func MemoryPath(host string, port int, unitID uint8) (string, error) {
 	dir, err := os.UserCacheDir()
@@ -197,10 +185,27 @@ func (s *Service) Refresh(reading *Reading) (Outlook, error) {
 	return s.outlook(sky, time.Now()), s.save()
 }
 
+// recall adds what is saved, which another dashboard may have added to. It is learned again when it cannot be read.
+func (s *Service) recall() {
+	var saved memory
+	b, err := os.ReadFile(s.path)
+	if err != nil || json.Unmarshal(b, &saved) != nil {
+		return
+	}
+	if s.memory.Place == nil && saved.Query == s.location {
+		s.memory.Place = saved.Place
+	}
+	for date, r := range saved.Days {
+		if r.At.After(s.memory.Days[date].At) {
+			s.memory.Days[date] = r
+		}
+	}
+}
+
 func (s *Service) note(r Reading, zone *time.Location) {
 	r.At = r.At.In(zone)
 	sinceMidnight := r.At.Sub(startOfDay(r.At))
-	if sinceMidnight < midnightSlop || sinceMidnight > 24*time.Hour-midnightSlop {
+	if sinceMidnight < MidnightSlop || sinceMidnight > 24*time.Hour-MidnightSlop {
 		return
 	}
 	date := r.At.Format(dateFormat)
@@ -237,7 +242,7 @@ func (s *Service) outlook(sky sky, now time.Time) Outlook {
 		if day.Date < today {
 			continue
 		}
-		midnight, _ := time.ParseInLocation(dateFormat, day.Date, sky.zone)
+		midnight, _ := time.ParseInLocation(dateFormat, day.Date, sky.zone) // fetch has checked the date
 		from, made := midnight, 0.0
 		if r, isKnown := s.memory.Days[day.Date]; isKnown {
 			from, made = r.At, r.SolarKWh

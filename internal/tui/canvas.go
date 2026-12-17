@@ -39,6 +39,23 @@ func newCanvas(width, height int) canvas {
 	return c
 }
 
+// centered draws text in the middle of a given width.
+func (c canvas) centered(x, y, width int, s string, color lipgloss.Color) {
+	c.text(x+(width-utf8.RuneCountInString(s))/2, y, s, color)
+}
+
+// box draws a frame, normally dim, so that color is left for the title and what is inside.
+func (c canvas) box(corner point, width, height int, title string, color, frame lipgloss.Color) {
+	x, y, titleWidth := corner.x, corner.y, utf8.RuneCountInString(title)
+	c.text(x, y, "╭─ "+strings.Repeat(" ", titleWidth)+" "+strings.Repeat("─", width-5-titleWidth)+"╮", frame)
+	c.text(x+3, y, title, color)
+	for row := y + 1; row < y+height-1; row++ {
+		c.text(x, row, "│", frame)
+		c.text(x+width-1, row, "│", frame)
+	}
+	c.text(x, y+height-1, "╰"+strings.Repeat("─", width-2)+"╯", frame)
+}
+
 func (c canvas) text(x, y int, s string, color lipgloss.Color) {
 	for _, r := range s {
 		if y >= 0 && y < len(c) && x >= 0 && x < len(c[y]) {
@@ -46,22 +63,6 @@ func (c canvas) text(x, y int, s string, color lipgloss.Color) {
 		}
 		x++
 	}
-}
-
-func (c canvas) centered(x, y, width int, s string, color lipgloss.Color) {
-	c.text(x+(width-utf8.RuneCountInString(s))/2, y, s, color)
-}
-
-// box draws a frame, normally dim, so that color is left for the title and what is inside.
-func (c canvas) box(corner point, width, height int, title string, color, frame lipgloss.Color) {
-	x, y := corner.x, corner.y
-	c.text(x, y, "╭─ "+strings.Repeat(" ", utf8.RuneCountInString(title))+" "+strings.Repeat("─", width-5-utf8.RuneCountInString(title))+"╮", frame)
-	c.text(x+3, y, title, color)
-	for row := y + 1; row < y+height-1; row++ {
-		c.text(x, row, "│", frame)
-		c.text(x+width-1, row, "│", frame)
-	}
-	c.text(x, y+height-1, "╰"+strings.Repeat("─", width-2)+"╯", frame)
 }
 
 // inside is the part of the canvas within a box, less a column of padding on each side. Drawing on it draws on c.

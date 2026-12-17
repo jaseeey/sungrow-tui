@@ -9,26 +9,6 @@ import (
 	"sungrow-manager/internal/forecast"
 )
 
-// daylight is a day with the sun up from 06:00 to 18:00, when solar rises evenly to the given power at 12:00.
-func daylight(day time.Time, watts float64) forecast.Day {
-	midnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
-	d := forecast.Day{Date: midnight.Format(time.DateOnly), Sunrise: midnight.Add(6 * time.Hour), Sunset: midnight.Add(18 * time.Hour)}
-	for h := 0; h <= 23; h++ {
-		d.Curve = append(d.Curve, forecast.Point{At: midnight.Add(time.Duration(h) * time.Hour), Watts: max(0, watts*(1-math.Abs(float64(h-12))/6))})
-	}
-	return d
-}
-
-// sunlit is the dashboard at a moment with a forecast for that day and the next, and a home that uses 1.5 kW.
-func sunlit(now time.Time, solarW, todayW, tomorrowW float64) model {
-	m := using(flowMetrics(solarW, 1500, 0, 1500-solarW), now)
-	m.isMorningFixed = false
-	m.trend = sunTrend{now, now, solarW, 1500}
-	m.forecast.outlook = forecast.Outlook{Zone: time.Local, TypicalUseKWh: 36, HasSolar: true,
-		Days: []forecast.Day{daylight(now, todayW), daylight(now.AddDate(0, 0, 1), tomorrowW)}}
-	return m
-}
-
 func TestSolarReturnsWithTheSun(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -75,8 +55,8 @@ func TestSolarAhead(t *testing.T) {
 	m := sunlit(at(13, 0), 1000, 9000, 9000)
 	day := &m.forecast.outlook.Days[0]
 	for i := range day.Curve { // dark until it clears up at 15:00
-		if day.Curve[i].Watts = 1000; i >= 15 && i < 18 {
-			day.Curve[i].Watts = 4000
+		if day.Curve[i].Value = 1000; i >= 15 && i < 18 {
+			day.Curve[i].Value = 4000
 		}
 	}
 	if !m.isSolarAhead(at(13, 0)) {
@@ -139,7 +119,7 @@ func TestSunTrendIgnoresShortChanges(t *testing.T) {
 	start := at(13, 0)
 	trend := sunTrend{}.add(start, 8000, 1500)
 	if trend.solar != 8000 || trend.home != 1500 {
-		t.Fatalf("starts at %+v", trend)
+		t.Fatalf("starts at %+v, want solar 8000 and home 1500", trend)
 	}
 	if early := trend.add(start.Add(time.Minute), 2000, 1500).add(start.Add(2*time.Minute), 2000, 1500); early.solar > 5001 {
 		t.Errorf("the first reading weighs too much: %v W", early.solar)
@@ -155,7 +135,7 @@ func TestSunTrendIgnoresShortChanges(t *testing.T) {
 		t.Errorf("five hours later it is still %v W", trend.solar)
 	}
 	if kept := trend.add(start.Add(6*time.Hour), math.NaN(), 900); kept != trend {
-		t.Errorf("a missing reading gave %+v", kept)
+		t.Errorf("a missing reading gave %+v, want %+v", kept, trend)
 	}
 }
 
@@ -164,14 +144,14 @@ func TestReadingsFeedTheTrend(t *testing.T) {
 	m.trend = sunTrend{}
 	next, _ := m.Update(metricsMsg{m: flowMetrics(5000, 1200, 3800, 0)})
 	if trend := next.(model).trend; trend.solar != 5000 || trend.home != 1200 {
-		t.Errorf("trend = %+v", trend)
+		t.Errorf("trend = %+v, want solar 5000 and home 1200", trend)
 	}
 }
 
 func TestDetailsShowTheSun(t *testing.T) {
 	m := sunlit(time.Now(), 0, 9000, 9000)
 	m.forecast.service = &fakeForecaster{}
-	m.showDetails = true
+	m.isShowingDetails = true
 	for _, want := range []string{"06:00 to 18:00", "Solar takes over", "07:00"} {
 		if !strings.Contains(m.View(), want) {
 			t.Errorf("missing %q:\n%s", want, m.View())
@@ -196,7 +176,7 @@ func TestDaysFollowTheLocation(t *testing.T) {
 		}
 	}
 	if text, _ := m.sunText(now.UTC()); text != "ramping down" {
-		t.Errorf("evening there is %q", text)
+		t.Errorf("evening there is %q, want \"ramping down\"", text)
 	}
 	if at, _ := m.solarReturns(now.UTC()); m.isToday(at, now.UTC()) {
 		t.Errorf("%v counts as today", at)
@@ -207,7 +187,7 @@ func TestSunBeforeTheHomeIsKnown(t *testing.T) {
 	m := sunlit(at(20, 0), 0, 9000, 9000)
 	m.forecast.outlook.TypicalUseKWh, m.trend.home = 0, 8000
 	if got, _ := m.solarReturns(at(20, 0)); got.Format("02 15:04") != "18 07:00" {
-		t.Errorf("a heavy load moved it to %v", got)
+		t.Errorf("a heavy load moved it to %v, want 07:00 on the 18th", got)
 	}
 }
 
@@ -215,7 +195,7 @@ func TestChosenMorningKeepsTheSunText(t *testing.T) {
 	m := sunlit(at(6, 30), 500, 9000, 9000)
 	m.isMorningFixed = true
 	if text, _ := m.sunText(at(6, 30)); text != "ramping up" {
-		t.Errorf("text = %q", text)
+		t.Errorf("text = %q, want \"ramping up\"", text)
 	}
 }
 
@@ -224,4 +204,25 @@ func TestNoSolarAheadOnADarkMorning(t *testing.T) {
 	if m.isSolarAhead(at(9, 0)) {
 		t.Error("a day that never runs the home counts as ahead")
 	}
+}
+
+// sunlit is the dashboard at a moment with a forecast for that day and the next, and a home that uses 1.5 kW.
+func sunlit(now time.Time, solarW, todayW, tomorrowW float64) model {
+	m := using(flowMetrics(solarW, 1500, 0, 1500-solarW), now)
+	m.isMorningFixed = false
+	m.trend = sunTrend{now, now, solarW, 1500}
+	m.forecast.outlook = forecast.Outlook{Zone: time.Local, TypicalUseKWh: 36, HasSolar: true,
+		Days: []forecast.Day{daylight(now, todayW), daylight(now.AddDate(0, 0, 1), tomorrowW)}}
+	return m
+}
+
+// daylight is a day with the sun up from 06:00 to 18:00, when solar rises evenly to the given power at 12:00.
+func daylight(day time.Time, watts float64) forecast.Day {
+	midnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
+	d := forecast.Day{Date: midnight.Format(time.DateOnly), Sunrise: midnight.Add(6 * time.Hour), Sunset: midnight.Add(18 * time.Hour)}
+	for h := 0; h <= 23; h++ {
+		power := max(0, watts*(1-math.Abs(float64(h-12))/6))
+		d.Curve = append(d.Curve, forecast.Point{At: midnight.Add(time.Duration(h) * time.Hour), Value: power})
+	}
+	return d
 }

@@ -19,20 +19,14 @@ const (
 	graphPercentWidth    = 5 // for the battery level, on the right
 )
 
-// sample is one reading as drawn on the graph, with NaN for values that could not be read. Home use counts up from zero,
-// the battery is negative when charging and the grid is negative when exporting.
+const brailleBlank = '\u2800' // the dots are bits added to this
+
+// sample is one reading as drawn on the graph, with NaN for values that could not be read. Home use counts up from
+// zero, the battery is negative when charging and the grid is negative when exporting.
 type sample struct {
 	at      time.Time
 	watts   [nodeCount]float64
 	percent float64 // battery level
-}
-
-func missed(at time.Time) sample {
-	s := sample{at: at, percent: math.NaN()}
-	for n := range s.watts {
-		s.watts[n] = math.NaN()
-	}
-	return s
 }
 
 // history holds the samples on the graph, oldest first.
@@ -76,6 +70,14 @@ func (m model) record() model {
 	}
 	m.history = m.history.add(s, m.staleAfter(), m.liveWindow())
 	return m
+}
+
+func missed(at time.Time) sample {
+	s := sample{at: at, percent: math.NaN()}
+	for n := range s.watts {
+		s.watts[n] = math.NaN()
+	}
+	return s
 }
 
 // liveWindow is the time that the live graph spans, with room for a useful number of readings when they are far apart.
@@ -123,9 +125,10 @@ func drawLegend(c canvas, y int, nodes [nodeCount]nodeView) {
 		c.text(x+2, y, v.title, dimColor)
 		x += len(v.title) + 5
 	}
-	c.text(x, y, "● ", textColor)
-	c.text(x+2, y, "Battery level", dimColor)
-	x += 18
+	level := "Battery level"
+	c.text(x, y, "●", textColor)
+	c.text(x+2, y, level, dimColor)
+	x += len(level) + 5
 	if hint := "below 0: charging, exporting"; x+len(hint) <= len(c[y]) {
 		c.text(x, y, hint, dimColor)
 	}
@@ -253,16 +256,11 @@ func (p plot) line(values []float64, color lipgloss.Color) {
 	}
 }
 
-// row is the row of dots for a power in kilowatts.
-func (p plot) row(kilowatts float64) int {
-	return int(math.Round((p.high - kilowatts) / (p.high - p.low) * float64(4*len(p.cells)-1)))
-}
-
 func (p plot) dot(x, y int, color lipgloss.Color) {
 	bits := [4][2]rune{{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}}
 	at := &p.cells[y/4][x/2]
 	if at.r == ' ' {
-		at.r = '⠀'
+		at.r = brailleBlank
 	}
 	at.r |= bits[y%4][x%2]
 	at.color = color
@@ -271,8 +269,8 @@ func (p plot) dot(x, y int, color lipgloss.Color) {
 func (p plot) draw(c canvas, top int) {
 	zero := p.row(0) / 4
 	labels := map[int]string{0: fmt.Sprintf("%.0f kW", p.high), zero: "0"}
-	if p.low < 0 {
-		labels[len(p.cells)-1] = fmt.Sprintf("%.0f kW", p.low)
+	if last := len(p.cells) - 1; p.low < 0 && zero < last {
+		labels[last] = fmt.Sprintf("%.0f kW", p.low)
 	}
 	right := graphLabelWidth + len(p.cells[0]) + 1
 	c.text(right, top, "100%", dimColor)
@@ -287,4 +285,9 @@ func (p plot) draw(c canvas, top int) {
 			c[top+y][graphLabelWidth+x] = at
 		}
 	}
+}
+
+// row is the row of dots for a power in kilowatts.
+func (p plot) row(kilowatts float64) int {
+	return int(math.Round((p.high - kilowatts) / (p.high - p.low) * float64(4*len(p.cells)-1)))
 }

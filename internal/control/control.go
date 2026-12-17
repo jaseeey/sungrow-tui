@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	mclient "sungrow-manager/internal/modbus"
-	sg "sungrow-manager/internal/sungrow"
+	"sungrow-manager/internal/modbus"
+	"sungrow-manager/internal/sungrow"
 )
 
 // Registers, numbered from 1 as in Sungrow's Communication Protocol of Residential Hybrid Inverter, V1.1.17.
@@ -32,20 +32,25 @@ const (
 	registerNotAvailable uint16 = 0xFFFF
 )
 
+// CheckEvery is how often Check must be called to keep a session going.
+const CheckEvery = 20 * time.Second
+
+// The least and most that a session can be set to. The inverter decides the most power.
 const (
-	// CheckEvery is how often Check must be called to keep a session going.
-	CheckEvery  = 20 * time.Second
-	autoStop    = 60 * time.Second
 	MinPowerW   = 100
 	MinDuration = 5 * time.Minute
 	MaxDuration = 12 * time.Hour
+)
 
+const (
+	autoStop      = 60 * time.Second
 	readBackTries = 6
 )
 
 // Action is a battery command, with the value its register takes.
 type Action uint16
 
+// The battery commands.
 const (
 	Charge    Action = 0xAA
 	Discharge Action = 0xBB
@@ -125,7 +130,8 @@ func New(registers Registers, path string) (*Controller, error) {
 		return nil, fmt.Errorf("cannot read the saved battery session: %w", err)
 	}
 	var session Session
-	if json.Unmarshal(b, &session) == nil { // a damaged record is no loss: what it started still shows, and can be stopped
+	// A damaged record is no loss, as what it started still shows and can be stopped.
+	if json.Unmarshal(b, &session) == nil {
 		c.session = &session
 	}
 	return c, nil
@@ -139,27 +145,6 @@ func SessionPath(host string, port int, unitID uint8) (string, error) {
 	}
 	name := fmt.Sprintf("session-%s-%d-%d.json", url.PathEscape(host), port, unitID)
 	return filepath.Join(dir, "sungrow-manager", name), nil
-}
-
-// Limits reads the highest power allowed in each direction.
-func (c *Controller) Limits() (Limits, error) {
-	rated, err := c.registers.ReadInput(mclient.To0Based(regRatedPower), 1)
-	if err != nil {
-		return Limits{}, fmt.Errorf("cannot read the battery's rated power: %w", err)
-	}
-	set, err := c.registers.ReadHolding(mclient.To0Based(regMaxChargePower), 2)
-	if err != nil {
-		return Limits{}, fmt.Errorf("cannot read the battery's power limits: %w", err)
-	}
-	if len(rated) < 2 || len(set) < 4 {
-		return Limits{}, errors.New("cannot read the battery's power limits: short reply")
-	}
-	ratedPower, charge, discharge := sg.U16(rated, 0), sg.U16(set, 0), sg.U16(set, 1)
-	if ratedPower == registerNotAvailable || charge == registerNotAvailable || discharge == registerNotAvailable {
-		return Limits{}, errors.New("the inverter does not report the battery's power limits")
-	}
-	highest := min(int(ratedPower)*100, int(registerNotAvailable)-1)
-	return Limits{ChargeW: min(int(charge)*10, highest), DischargeW: min(int(discharge)*10, highest)}, nil
 }
 
 // Start begins a session. It refuses while anything else controls the battery, and undoes a start that did not take.
@@ -208,11 +193,34 @@ func (c *Controller) validate(action Action, powerW int, duration time.Duration)
 	return nil
 }
 
+// Limits reads the highest power allowed in each direction.
+func (c *Controller) Limits() (Limits, error) {
+	rated, err := c.registers.ReadInput(modbus.To0Based(regRatedPower), 1)
+	if err != nil {
+		return Limits{}, fmt.Errorf("cannot read the battery's rated power: %w", err)
+	}
+	set, err := c.registers.ReadHolding(modbus.To0Based(regMaxChargePower), 2)
+	if err != nil {
+		return Limits{}, fmt.Errorf("cannot read the battery's power limits: %w", err)
+	}
+	if len(rated) < 2 || len(set) < 4 {
+		return Limits{}, errors.New("cannot read the battery's power limits: short reply")
+	}
+	ratedPower, charge, discharge := sungrow.U16(rated, 0), sungrow.U16(set, 0), sungrow.U16(set, 1)
+	if ratedPower == registerNotAvailable || charge == registerNotAvailable || discharge == registerNotAvailable {
+		return Limits{}, errors.New("the inverter does not report the battery's power limits")
+	}
+	highest := min(int(ratedPower)*100, int(registerNotAvailable)-1)
+	return Limits{ChargeW: min(int(charge)*10, highest), DischargeW: min(int(discharge)*10, highest)}, nil
+}
+
 func (c *Controller) begin() error {
 	if c.setting.Command != commandStop { // left by an automatic stop, and would apply as soon as the mode changes
-		_ = c.registers.WriteHolding(mclient.To0Based(regCommand), commandStop)
+		if err := c.registers.WriteHolding(modbus.To0Based(regCommand), commandStop); err != nil {
+			return err
+		}
 	}
-	if err := c.registers.WriteHolding(mclient.To0Based(regMode), modeExternalEMS); err != nil {
+	if err := c.registers.WriteHolding(modbus.To0Based(regMode), modeExternalEMS); err != nil {
 		return err
 	}
 	if err := c.setAutoStop(); err != nil {
@@ -222,7 +230,7 @@ func (c *Controller) begin() error {
 		{regPower, c.session.PowerW},
 		{regCommand, uint16(c.session.Action)},
 	} {
-		if err := c.registers.WriteHolding(mclient.To0Based(w.reg), w.value); err != nil {
+		if err := c.registers.WriteHolding(modbus.To0Based(w.reg), w.value); err != nil {
 			return err
 		}
 	}
@@ -237,14 +245,14 @@ func (c *Controller) setAutoStop() error {
 	}
 	var seconds uint16
 	for range readBackTries {
-		b, err := c.registers.ReadHolding(mclient.To0Based(regHeartbeat), 1)
+		b, err := c.registers.ReadHolding(modbus.To0Based(regHeartbeat), 1)
 		if err != nil {
 			return fmt.Errorf("cannot check the automatic stop: %w", err)
 		}
 		if len(b) < 2 {
 			return errors.New("cannot check the automatic stop: short reply")
 		}
-		if seconds = sg.U16(b, 0); seconds > 0 && seconds <= uint16(autoStop.Seconds()) {
+		if seconds = sungrow.U16(b, 0); seconds > 0 && seconds <= uint16(autoStop.Seconds()) {
 			return nil
 		}
 		time.Sleep(c.pause)
@@ -307,12 +315,12 @@ func (c *Controller) end() error {
 		c.session.EndsAt = c.now()
 		_ = c.save() // only matters if the app dies before the inverter has stopped, which then stops by itself
 	}
-	if err := c.registers.WriteHolding(mclient.To0Based(regMode), modeSelfConsumption); err != nil {
+	if err := c.registers.WriteHolding(modbus.To0Based(regMode), modeSelfConsumption); err != nil {
 		return fmt.Errorf("not stopped yet: %w", err)
 	}
 	// Only tidying up: neither has any effect in self-consumption.
-	_ = c.registers.WriteHolding(mclient.To0Based(regCommand), commandStop)
-	_ = c.registers.WriteHolding(mclient.To0Based(regPower), 0)
+	_ = c.registers.WriteHolding(modbus.To0Based(regCommand), commandStop)
+	_ = c.registers.WriteHolding(modbus.To0Based(regPower), 0)
 	if err := c.waitFor(Setting.IsSelfConsumption); err != nil {
 		return fmt.Errorf("not stopped yet: %w", err)
 	}
@@ -321,7 +329,7 @@ func (c *Controller) end() error {
 }
 
 func (c *Controller) heartbeat() error {
-	err := c.registers.WriteHolding(mclient.To0Based(regHeartbeat), uint16(autoStop.Seconds()))
+	err := c.registers.WriteHolding(modbus.To0Based(regHeartbeat), uint16(autoStop.Seconds()))
 	if err != nil {
 		return fmt.Errorf("cannot reset the automatic stop: %w", err)
 	}
@@ -343,14 +351,14 @@ func (c *Controller) waitFor(isDone func(Setting) bool) error {
 }
 
 func (c *Controller) readSetting() error {
-	b, err := c.registers.ReadHolding(mclient.To0Based(regMode), 3)
+	b, err := c.registers.ReadHolding(modbus.To0Based(regMode), 3)
 	if err != nil {
 		return fmt.Errorf("cannot read the battery settings: %w", err)
 	}
 	if len(b) < 6 {
 		return errors.New("cannot read the battery settings: short reply")
 	}
-	c.setting = Setting{Mode: sg.U16(b, 0), Command: sg.U16(b, 1), PowerW: sg.U16(b, 2)}
+	c.setting = Setting{Mode: sungrow.U16(b, 0), Command: sungrow.U16(b, 1), PowerW: sungrow.U16(b, 2)}
 	return nil
 }
 
