@@ -29,7 +29,8 @@ go build ./cmd/sungrowctl
 
 In the dashboard, `a` pauses the animation, `d` switches between the flow and the string, battery and inverter details,
 `r` refreshes and `q` quits. The flow needs a terminal of at least 77×22 and grows with the window; smaller ones
-show a list instead.
+show a list instead. Windows of 30 rows or more also show a rolling graph of the last 10 minutes,
+or of the last 60 readings when the interval is longer than 10 seconds. It is not saved when you quit.
 
 Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses.
 Home power is the inverter's own reading and does not. The details view shows the loss separately, worked out as solar

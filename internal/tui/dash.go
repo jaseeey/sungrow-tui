@@ -40,6 +40,7 @@ type model struct {
 	height     int
 	fetching   bool // one read at a time: ticks and refreshes are skipped while it is set
 	quitting   bool
+	history    history
 
 	phase       [nodeCount]float64 // how far the dots on each line have moved, in cells
 	isPaused    bool
@@ -114,7 +115,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastUpdate = time.Now()
 			m.lastTook = msg.took
 		}
-		return m, nil
+		return m.record(), nil
 	}
 	return m, nil
 }

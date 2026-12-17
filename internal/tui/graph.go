@@ -1,0 +1,268 @@
+package tui
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+const (
+	graphMinHeight       = 8 // a blank row, the legend, five rows of plot and the times
+	graphMinWindowHeight = flowMinHeight + graphMinHeight
+	graphLabelWidth      = 7 // for power, on the left
+	graphPercentWidth    = 5 // for the battery level, on the right
+)
+
+// sample is one reading as drawn on the graph, with NaN for values that could not be read. Home use counts up from zero,
+// the battery is negative when charging and the grid is negative when exporting.
+type sample struct {
+	at      time.Time
+	watts   [nodeCount]float64
+	percent float64 // battery level
+}
+
+func missed(at time.Time) sample {
+	s := sample{at: at, percent: math.NaN()}
+	for n := range s.watts {
+		s.watts[n] = math.NaN()
+	}
+	return s
+}
+
+// history holds the samples on the graph, oldest first.
+type history []sample
+
+// add appends a sample, marking a break when nothing was recorded for longer than maxGap, such as while the computer
+// was asleep, and drops samples that are too old to show, or later than s because the clock was set back.
+func (h history) add(s sample, maxGap, window time.Duration) history {
+	for len(h) > 0 && !h[len(h)-1].at.Before(s.at) {
+		h = h[:len(h)-1]
+	}
+	if len(h) > 0 && s.at.Sub(h[len(h)-1].at) > maxGap {
+		h = append(h, missed(s.at))
+	}
+	h = append(h, s)
+	for len(h) > 1 && s.at.Sub(h[1].at) > window { // keeps one older sample, so the line reaches the left edge
+		h = h[1:]
+	}
+	return h
+}
+
+func (m model) record() model {
+	if m.lastErr != nil && len(m.history) == 0 {
+		return m
+	}
+	s := missed(time.Now().Round(0)) // Round drops the monotonic clock, which stops while the computer sleeps
+	if m.lastErr == nil {
+		for n, v := range m.nodes() {
+			if m.metrics.Valid[v.field] {
+				s.watts[n] = v.flow
+			}
+		}
+		s.watts[home] = -s.watts[home]
+		if m.metrics.Valid["battery_soc_percent"] {
+			s.percent = m.metrics.BatterySOCPercent
+		}
+	}
+	m.history = m.history.add(s, m.staleAfter(), m.graphWindow())
+	return m
+}
+
+// graphWindow is the time the graph spans, with room for a useful number of readings when they are far apart.
+func (m model) graphWindow() time.Duration {
+	return max(10*time.Minute, 60*m.interval)
+}
+
+// drawGraph draws a legend, the plot and its times in the given rows of the canvas.
+func drawGraph(c canvas, top, height int, h history, window time.Duration, nodes [nodeCount]nodeView) {
+	drawLegend(c, top, nodes)
+	if len(h) == 0 {
+		return
+	}
+	p := newPlot(len(c[0])-graphLabelWidth-graphPercentWidth, height-2, h, window)
+	var power [nodeCount][]float64
+	for n := range power {
+		power[n] = p.series(h, func(s sample) float64 { return s.watts[n] / 1000 })
+	}
+	p.fill(power, nodes)
+	for _, n := range []node{battery, grid, solar, home} { // the last is on top where lines cross
+		p.line(power[n], nodes[n].color)
+	}
+	// 100% is drawn level with the highest power and 0% with none.
+	p.line(p.series(h, func(s sample) float64 { return min(max(s.percent, 0), 100) / 100 * p.high }), textColor)
+	p.draw(c, top+1)
+	drawTimes(c, top+height-1, p)
+}
+
+func drawLegend(c canvas, y int, nodes [nodeCount]nodeView) {
+	x := graphLabelWidth
+	for _, v := range nodes {
+		c.text(x, y, "●", v.color)
+		c.text(x+2, y, v.title, dimColor)
+		x += len(v.title) + 5
+	}
+	c.text(x, y, "● ", textColor)
+	c.text(x+2, y, "Battery level", dimColor)
+	x += 18
+	c.text(x, y, "below 0: charging, exporting", dimColor)
+}
+
+func drawTimes(c canvas, y int, p plot) {
+	const clock = "15:04"
+	for i := range 3 {
+		x := graphLabelWidth + i*(len(p.cells[0])-len(clock))/2
+		c.text(x, y, p.start.Add(p.window*time.Duration(i)/2).Format(clock), dimColor)
+	}
+}
+
+// plot draws with braille characters, which split every cell into two columns and four rows of dots.
+type plot struct {
+	cells     [][]cell
+	low, high float64 // whole kilowatts, always including zero
+	start     time.Time
+	window    time.Duration
+	columns   []int // the column of dots that each sample falls in, negative when it has left the graph
+	offset    int   // the first column, counted on a fixed grid in time so that the graph moves without changing shape
+}
+
+// newPlot scales a plot to the samples, with the newest at the right edge.
+func newPlot(width, height int, h history, window time.Duration) plot {
+	latest := h[len(h)-1].at
+	p := plot{cells: newCanvas(width, height), high: 1, start: latest.Add(-window), window: window}
+	perColumn := int64(window) / int64(2*width)
+	p.offset = int(latest.UnixNano()/perColumn) - 2*width + 1
+	p.columns = make([]int, len(h))
+	for i, s := range h {
+		p.columns[i] = int(s.at.UnixNano()/perColumn) - p.offset
+		for _, watts := range s.watts {
+			if !math.IsNaN(watts) {
+				p.low = min(p.low, math.Floor(watts/1000))
+				p.high = max(p.high, math.Ceil(watts/1000))
+			}
+		}
+	}
+	return p
+}
+
+// series has a value for every column of dots: the average of the samples in it, or a point on the way to the next one.
+// Columns before the first sample, after the last and around failed readings are NaN.
+func (p plot) series(h history, value func(sample) float64) []float64 {
+	out := make([]float64, 2*len(p.cells[0]))
+	for x := range out {
+		out[x] = math.NaN()
+	}
+	last, previous, isJoined := 0, 0.0, false
+	for i := 0; i < len(h); {
+		x, sum, count, hasFailed := p.columns[i], 0.0, 0, false
+		for ; i < len(h) && p.columns[i] == x; i++ {
+			v := value(h[i])
+			hasFailed = math.IsNaN(v)
+			if hasFailed && count == 0 {
+				isJoined = false // a failure before this column's first value breaks the line from the left
+			}
+			if !hasFailed {
+				sum += v
+				count++
+			}
+		}
+		if count == 0 {
+			continue
+		}
+		average := sum / float64(count)
+		if !isJoined {
+			last, previous = x, average
+		}
+		for at := max(last, 0); at < x; at++ {
+			out[at] = previous + (average-previous)*float64(at-last)/float64(x-last)
+		}
+		if x >= 0 {
+			out[x] = average
+		}
+		last, previous, isJoined = x, average, !hasFailed
+	}
+	return out
+}
+
+// fill shades the area between each line and zero. Smaller areas go in front of larger ones, so all stay visible.
+func (p plot) fill(power [nodeCount][]float64, nodes [nodeCount]nodeView) {
+	zero := p.row(0)
+	order := make([]node, nodeCount)
+	for x := range power[solar] {
+		copy(order, []node{solar, battery, grid, home})
+		slices.SortStableFunc(order, func(a, b node) int {
+			return cmp.Compare(math.Abs(power[b][x]), math.Abs(power[a][x]))
+		})
+		for _, n := range order {
+			if math.IsNaN(power[n][x]) {
+				continue
+			}
+			edge := p.row(power[n][x])
+			for y := min(zero, edge); y <= max(zero, edge) && edge != zero; y++ {
+				if (p.offset+x+y)%2 == 0 {
+					p.dot(x, y, nodes[n].color)
+				}
+			}
+		}
+	}
+}
+
+// line leaves the zero line clear, so idle sources do not cover it.
+func (p plot) line(values []float64, color lipgloss.Color) {
+	for x, v := range values {
+		if math.IsNaN(v) {
+			continue
+		}
+		y, zero := p.row(v), p.row(0)
+		from := y
+		if x > 0 && !math.IsNaN(values[x-1]) {
+			from = p.row(values[x-1])
+		}
+		for ; from != y; from += cmp.Compare(y, from) {
+			p.dot(x, from, color)
+		}
+		if y != zero {
+			p.dot(x, y, color)
+		}
+	}
+}
+
+// row is the row of dots for a power in kilowatts.
+func (p plot) row(kilowatts float64) int {
+	return int(math.Round((p.high - kilowatts) / (p.high - p.low) * float64(4*len(p.cells)-1)))
+}
+
+func (p plot) dot(x, y int, color lipgloss.Color) {
+	bits := [4][2]rune{{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}}
+	at := &p.cells[y/4][x/2]
+	if at.r == ' ' {
+		at.r = '⠀'
+	}
+	at.r |= bits[y%4][x%2]
+	at.color = color
+}
+
+func (p plot) draw(c canvas, top int) {
+	zero := p.row(0) / 4
+	labels := map[int]string{0: fmt.Sprintf("%.0f kW", p.high), zero: "0"}
+	if p.low < 0 {
+		labels[len(p.cells)-1] = fmt.Sprintf("%.0f kW", p.low)
+	}
+	right := graphLabelWidth + len(p.cells[0]) + 1
+	c.text(right, top, "100%", dimColor)
+	c.text(right, top+zero, "0%", dimColor)
+	for y, row := range p.cells {
+		label := labels[y]
+		c.text(graphLabelWidth-1-utf8.RuneCountInString(label), top+y, label, dimColor)
+		for x, at := range row {
+			if at.r == ' ' && y == zero {
+				at = cell{'─', dimColor}
+			}
+			c[top+y][graphLabelWidth+x] = at
+		}
+	}
+}

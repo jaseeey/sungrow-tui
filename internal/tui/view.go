@@ -78,7 +78,10 @@ func (m model) flowView() string {
 		m.drawNode(c, l, node(n), v)
 	}
 	c.text(l.hub.x, l.hub.y, "┼", dimColor)
-	m.drawToday(c)
+	m.drawToday(c, l)
+	if l.graphHeight > 0 {
+		drawGraph(c, l.totalsTop()+3, l.graphHeight-1, m.history, m.graphWindow(), m.nodes())
+	}
 	if problems := m.problems(); len(problems) > 0 {
 		c.text(0, l.height-2, problems[0], errorColor)
 		if utf8.RuneCountInString(problems[0]) > l.width {
@@ -112,7 +115,11 @@ func (m model) drawHeader(c canvas) {
 // isLive reports whether the last reading is recent enough to stand for what is happening now. A read can take several
 // timeouts when some registers do not answer, so the next one is expected to take as long as the last.
 func (m model) isLive() bool {
-	return m.lastErr == nil && time.Since(m.lastUpdate) < m.interval+m.lastTook+2*m.timeout
+	return m.lastErr == nil && time.Since(m.lastUpdate) < m.staleAfter()
+}
+
+func (m model) staleAfter() time.Duration {
+	return m.interval + m.lastTook + 2*m.timeout
 }
 
 func (m model) drawLine(c canvas, l layout, n node, v nodeView) {
@@ -198,9 +205,9 @@ func formatPower(watts float64) string {
 	return fmt.Sprintf("%.0f W", watts)
 }
 
-func (m model) drawToday(c canvas) {
+func (m model) drawToday(c canvas, l layout) {
 	const labelWidth = 10
-	top, columnWidth := len(c)-4, (len(c[0])-labelWidth)/6
+	top, columnWidth := l.totalsTop(), (l.width-labelWidth)/6
 	color := textColor
 	if !m.isLive() {
 		color = dimColor

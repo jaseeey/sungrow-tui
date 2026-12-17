@@ -4,13 +4,17 @@ package tui
 type layout struct {
 	width, height       int
 	boxWidth, boxHeight int
+	graphHeight         int   // zero when the window is too short for the graph
 	hub                 point // the inverter, where the lines meet
 }
 
 func layoutFor(width, height int) layout {
 	const top, reserved = 2, 7 // rows above the diagram, and all rows it must leave for the header, totals and keys
-	rows := height - reserved
 	l := layout{width: width, height: height, boxHeight: 4}
+	if height >= graphMinWindowHeight {
+		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight)
+	}
+	rows := height - l.graphHeight - reserved
 	l.boxWidth = min(max(width*3/10, boxTextWidth+4), 48) | 1 // odd, so the line above and below is centered
 	switch {
 	case rows >= 31:
@@ -25,6 +29,11 @@ func layoutFor(width, height int) layout {
 // padding is the space between the edge of a box and its text.
 func (l layout) padding() int {
 	return min(l.boxHeight/2, (l.boxWidth-boxTextWidth)/2)
+}
+
+// totalsTop is the first of the two rows of today's totals. The graph follows them after a blank row.
+func (l layout) totalsTop() int {
+	return l.height - l.graphHeight - 4
 }
 
 // corner is the top left of a node's box.

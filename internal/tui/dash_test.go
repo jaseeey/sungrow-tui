@@ -122,7 +122,7 @@ func TestViewShowsTodaysEnergy(t *testing.T) {
 	metrics.PVTodayKWh, metrics.Valid["pv_today_kwh"] = 41.2, true
 	m := showing(metrics)
 	rows := strings.Split(m.View(), "\n")
-	got := strings.Fields(rows[m.layout().height-3])
+	got := strings.Fields(rows[m.layout().totalsTop()+1])
 	if strings.Join(got, " ") != "kWh 41.2 — — — — —" {
 		t.Errorf("today's row = %v", got)
 	}
@@ -193,8 +193,8 @@ func TestOfflineDiagramIsDimmed(t *testing.T) {
 	for _, want := range []bool{false, true} {
 		c := newCanvas(l.width, l.height)
 		m.drawNode(c, l, solar, m.nodes()[solar])
-		m.drawToday(c)
-		for _, p := range []point{corner, {corner.x + l.padding(), corner.y + 1}, {10, l.height - 3}} {
+		m.drawToday(c, l)
+		for _, p := range []point{corner, {corner.x + l.padding(), corner.y + 1}, {10, l.totalsTop() + 1}} {
 			if got := c[p.y][p.x].color == dimColor; got != want {
 				t.Errorf("dimmed at %v = %v, want %v", p, got, want)
 			}
