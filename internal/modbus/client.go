@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +31,7 @@ type TCPClient struct {
 }
 
 func NewTCPClient(host string, port int, unitID byte, dialTimeout, respTimeout time.Duration) *TCPClient {
-	h := gx.NewTCPClientHandler(fmt.Sprintf("%s:%d", host, port))
+	h := gx.NewTCPClientHandler(net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)))
 	h.SlaveID = unitID
 	h.Timeout = respTimeout
 	h.ConnectDelay = 300 * time.Millisecond // the inverter drops requests sent straight after connecting

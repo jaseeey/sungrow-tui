@@ -21,6 +21,7 @@ type Config struct {
 	Output   string        `yaml:"output"`
 
 	Dashboard Dashboard `yaml:"dashboard"`
+	Forecast  Forecast  `yaml:"forecast"`
 }
 
 func Default() Config {
@@ -36,7 +37,7 @@ func Default() Config {
 }
 
 func FromEnv() Config {
-	c := Config{Dashboard: dashboardFromEnv()}
+	c := Config{Dashboard: dashboardFromEnv(), Forecast: forecastFromEnv()}
 	if v := strings.TrimSpace(os.Getenv("SUNGROW_HOST")); v != "" {
 		c.Host = v
 	}
@@ -124,6 +125,7 @@ func Overlay(a, b Config) Config {
 		c.Output = b.Output
 	}
 	c.Dashboard = c.Dashboard.overlay(b.Dashboard)
+	c.Forecast = c.Forecast.overlay(b.Forecast)
 	return c
 }
 
@@ -146,7 +148,7 @@ func Resolve(configPath string, flags Config) (Config, error) {
 
 func ValidateHost(c Config) error {
 	if strings.TrimSpace(c.Host) == "" {
-		return errors.New("host is required; set --host or SUNGROW_HOST or in config file")
+		return errors.New("no inverter address is set; run 'sungrowctl setup', or use --host or SUNGROW_HOST")
 	}
 	if c.Port <= 0 || c.Port > 65535 {
 		return fmt.Errorf("invalid port: %d", c.Port)

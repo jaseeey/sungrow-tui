@@ -1,0 +1,302 @@
+package forecast
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var zone = time.FixedZone("", 9*3600+1800)
+
+// flatSky has the same sunlight from 06:00 to 18:00 on each day, in W/m².
+func flatSky(first time.Time, watts ...float64) sky {
+	s := sky{zone: zone}
+	for d, w := range watts {
+		midnight := first.AddDate(0, 0, d)
+		s.days = append(s.days, Day{Date: midnight.Format(dateFormat)})
+		for h := range 24 {
+			sun := 0.0
+			if h > 6 && h <= 18 {
+				sun = w / 1000
+			}
+			s.hours = append(s.hours, hour{midnight.Add(time.Duration(h) * time.Hour), sun})
+		}
+	}
+	return s
+}
+
+func use(kwh float64) *float64 { return &kwh }
+
+func service(t *testing.T) *Service {
+	s := New("Somewhere", filepath.Join(t.TempDir(), "sub", "forecast.json"))
+	s.memory.Place = &Place{Name: "Somewhere"}
+	return s
+}
+
+func TestOutlookLearnsFromTheSunSoFar(t *testing.T) {
+	midnight := time.Date(2026, 3, 10, 0, 0, 0, 0, zone)
+	noon := midnight.Add(12 * time.Hour)
+	s := service(t)
+	s.note(Reading{noon, 30, use(12)}, zone) // 6 hours at 500 W/m² is 3 kWh/m², so 10 kWh for each
+	o := s.outlook(flatSky(midnight, 500, 100), noon)
+	if !o.HasSolar || len(o.Days) != 2 {
+		t.Fatalf("outlook = %+v", o)
+	}
+	for i, want := range []float64{60, 12} {
+		if got := o.Days[i].SolarKWh; math.Abs(got-want) > 1e-9 {
+			t.Errorf("day %d = %v kWh, want %v", i, got, want)
+		}
+	}
+	if o.TypicalUseKWh != 0 {
+		t.Errorf("typical use = %v kWh at noon, want none until the evening", o.TypicalUseKWh)
+	}
+	s.note(Reading{midnight.Add(21 * time.Hour), 60, use(21)}, zone)
+	if o = s.outlook(flatSky(midnight, 500, 100), noon); math.Abs(o.TypicalUseKWh-24) > 1e-9 {
+		t.Errorf("typical use = %v kWh, want 24", o.TypicalUseKWh)
+	}
+}
+
+func TestOutlookPoolsDays(t *testing.T) {
+	first := time.Date(2026, 3, 10, 0, 0, 0, 0, zone)
+	s := service(t)
+	s.note(Reading{first.Add(20 * time.Hour), 60, use(20)}, zone) // 6 kWh/m²
+	s.note(Reading{first.Add(43 * time.Hour), 6, use(19)}, zone)  // 1.2 kWh/m² by 19:00
+	s.note(Reading{first.Add(55 * time.Hour), 5, nil}, zone)      // 0.5 kWh/m² by 07:00
+	o := s.outlook(flatSky(first, 500, 100, 500, 720), first.Add(55*time.Hour))
+	if len(o.Days) != 2 {
+		t.Fatalf("days = %+v, want today and tomorrow", o.Days)
+	}
+	if want := 71 / 7.7 * 8.64; math.Abs(o.Days[1].SolarKWh-want) > 1e-9 {
+		t.Errorf("tomorrow = %v kWh, want %v", o.Days[1].SolarKWh, want)
+	}
+}
+
+func TestOutlookBeforeAnythingIsLearned(t *testing.T) {
+	midnight := time.Date(2026, 3, 10, 0, 0, 0, 0, zone)
+	s := service(t)
+	s.note(Reading{midnight.Add(5 * time.Hour), 0, use(2)}, zone)
+	if o := s.outlook(flatSky(midnight, 500), midnight.Add(5*time.Hour)); o.HasSolar || o.TypicalUseKWh != 0 || len(o.Days) != 1 {
+		t.Errorf("outlook = %+v", o)
+	}
+}
+
+func TestNoteIgnoresMidnightAndOldDays(t *testing.T) {
+	midnight := time.Date(2026, 3, 10, 0, 0, 0, 0, zone)
+	s := service(t)
+	s.note(Reading{midnight.Add(22 * time.Hour), 40, use(20)}, zone)
+	s.note(Reading{midnight.Add(22*time.Hour + 45*time.Minute), 0, use(0)}, zone)
+	s.note(Reading{midnight.Add(24*time.Hour + time.Minute), 40, use(20)}, zone)
+	if len(s.memory.Days) != 1 || s.memory.Days["2026-03-10"].SolarKWh != 40 {
+		t.Errorf("days = %+v", s.memory.Days)
+	}
+	s.note(Reading{midnight.AddDate(0, 0, keptDays).Add(2 * time.Hour), 1, use(1)}, zone)
+	if _, isKept := s.memory.Days["2026-03-10"]; isKept || len(s.memory.Days) != 1 {
+		t.Errorf("old days are kept: %+v", s.memory.Days)
+	}
+}
+
+// fakeWeather answers like Open-Meteo and records what it was asked.
+func fakeWeather(t *testing.T, s *Service) *[]url.Values {
+	var asked []url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("/search", func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Query())
+		fmt.Fprint(w, `{"results":[{"name":"Springfield","latitude":39.80172,"longitude":-89.64371,"country_code":"US","country":"United States","admin1":"Illinois"},
+			{"name":"Springfield","latitude":42.10148,"longitude":-72.58981,"country_code":"US","country":"United States","admin1":"Massachusetts"}]}`)
+	})
+	mux.HandleFunc("/forecast", func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Query())
+		today := time.Now().UTC()
+		var dates, times []string
+		var codes []int
+		var sun []float64
+		for d := range 2 {
+			day := today.AddDate(0, 0, d).Format(dateFormat)
+			dates, codes = append(dates, day), append(codes, 63)
+			for h := range 24 {
+				times, sun = append(times, fmt.Sprintf("%sT%02d:00", day, h)), append(sun, 100)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"utc_offset_seconds": 0, "daily": map[string]any{"time": dates, "weather_code": codes},
+			"hourly": map[string]any{"time": times, "shortwave_radiation": sun}})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	s.weather.forecastURL, s.weather.placeURL = server.URL+"/forecast", server.URL+"/search"
+	return &asked
+}
+
+func TestRefreshLooksUpTheTownOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "forecast.json")
+	for range 2 {
+		s := New("Springfield, massachusetts", path)
+		asked := fakeWeather(t, s)
+		o, err := s.Refresh(nil)
+		if err != nil || o.Place != "Springfield, Massachusetts, US" {
+			t.Fatalf("outlook = %+v, %v", o, err)
+		}
+		if day, isKnown := o.On(time.Now()); !isKnown || day.Weather.String() != "Rain" {
+			t.Errorf("today = %+v", day)
+		}
+		last := (*asked)[len(*asked)-1]
+		if last.Get("latitude") != "42.1" || last.Get("longitude") != "-72.6" {
+			t.Errorf("sent %v, want a rounded location", last)
+		}
+		if last.Get("past_days") != "14" || last.Get("timezone") != "auto" {
+			t.Errorf("asked for %v, want the past days in local time", last)
+		}
+		s.weather.placeURL = "http://127.0.0.1:0"
+		if _, err := s.Refresh(nil); err != nil {
+			t.Errorf("the town was looked up again: %v", err)
+		}
+	}
+	s := New("Springfield, massachusetts", path)
+	if s.memory.Place == nil {
+		t.Error("the town is not remembered")
+	}
+	if New("Elsewhere", path).memory.Place != nil {
+		t.Error("the old town is used for a new location")
+	}
+}
+
+func TestFind(t *testing.T) {
+	s := service(t)
+	asked := fakeWeather(t, s)
+	p, err := s.weather.find("-12.3456, 65.4321")
+	if err != nil || p.Latitude != -12.3 || p.Longitude != 65.4 || len(*asked) != 0 {
+		t.Errorf("coordinates = %+v, %v after %d requests", p, err, len(*asked))
+	}
+	for _, bad := range []string{"95, 10", "NaN, NaN", "Springfield, Atlantis"} {
+		if _, err := s.weather.find(bad); err == nil {
+			t.Errorf("%q should not be found", bad)
+		}
+	}
+}
+
+func TestErrorsDoNotShowTheLocation(t *testing.T) {
+	s := service(t)
+	s.weather.forecastURL = "http://127.0.0.1:1/forecast"
+	s.memory.Place = &Place{Latitude: 12.3, Longitude: 45.6}
+	if _, err := s.Refresh(nil); err == nil || strings.Contains(err.Error(), "12.3") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestIncompleteForecastsAreRejected(t *testing.T) {
+	s := service(t)
+	for _, body := range []string{`{}`, `{"daily":{"time":["2026-03-10"],"weather_code":[]}}`, `oops`,
+		`{"daily":{"time":["2026-03-10"],"weather_code":[null]},"hourly":{"time":["2026-03-10T00:00"],"shortwave_radiation":[0]}}`,
+		`{"daily":{"time":["2026-03-10"],"weather_code":[0]},"hourly":{"time":["2026-03-10T00:00"],"shortwave_radiation":[null]}}`} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+		s.weather.forecastURL = server.URL
+		if _, err := s.Refresh(nil); err == nil {
+			t.Errorf("%s should be rejected", body)
+		}
+		server.Close()
+	}
+}
+
+func TestOutlookPoolsDullDays(t *testing.T) {
+	first := time.Date(2026, 3, 10, 0, 0, 0, 0, zone)
+	s := service(t)
+	for d := range 3 {
+		s.note(Reading{first.AddDate(0, 0, d).Add(20 * time.Hour), 4, nil}, zone)
+	}
+	if o := s.outlook(flatSky(first, 40, 40, 40, 40), first.Add(68*time.Hour)); !o.HasSolar || math.Abs(o.Days[1].SolarKWh-4) > 1e-9 {
+		t.Errorf("outlook = %+v", o)
+	}
+}
+
+func TestReadingsKeepTheirDayWhenClocksChange(t *testing.T) {
+	first := time.Date(2026, 3, 10, 0, 0, 0, 0, zone)
+	s := service(t)
+	s.note(Reading{first.Add(22*time.Hour + 30*time.Minute), 60, use(22.5)}, zone)
+	sky := flatSky(first, 500, 500)
+	sky.zone = time.FixedZone("", 12*3600)
+	if o := s.outlook(sky, first.Add(23*time.Hour)); !o.HasSolar || math.Abs(o.TypicalUseKWh-24) > 1e-9 {
+		t.Errorf("outlook = %+v", o)
+	}
+}
+
+func TestDashboardsShareWhatTheyLearn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "forecast.json")
+	one, two := New("1, 2", path), New("1, 2", path)
+	fakeWeather(t, one)
+	fakeWeather(t, two)
+	midday := startOfDay(time.Now().UTC()).Add(-12 * time.Hour)
+	if _, err := one.Refresh(&Reading{midday, 30, use(10)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := two.Refresh(nil); err != nil {
+		t.Fatal(err)
+	}
+	if days := New("1, 2", path).memory.Days; len(days) != 1 {
+		t.Errorf("days = %+v", days)
+	}
+}
+
+func TestUnknownLocationsAreAskedForOnce(t *testing.T) {
+	s := New("Springfield, Atlantis", filepath.Join(t.TempDir(), "forecast.json"))
+	asked := fakeWeather(t, s)
+	for range 3 {
+		if _, err := s.Refresh(nil); !errors.Is(err, ErrLocation) || strings.Contains(err.Error(), "Atlantis") {
+			t.Errorf("error = %v", err)
+		}
+	}
+	if len(*asked) != 1 {
+		t.Errorf("asked %d times", len(*asked))
+	}
+}
+
+func TestFetchReadsSunlightInKilowattHours(t *testing.T) {
+	s := service(t)
+	fakeWeather(t, s)
+	sky, err := s.weather.fetch(Place{})
+	if err != nil || math.Abs(sky.hours[12].sun-0.1) > 1e-9 {
+		t.Errorf("100 W/m² for an hour = %+v, %v", sky.hours, err)
+	}
+}
+
+func TestSearchListsEachTown(t *testing.T) {
+	s := service(t)
+	fakeWeather(t, s)
+	places, err := s.weather.search("Springfield")
+	if err != nil || len(places) != 2 || places[0].Name != "Springfield, Illinois, US" || places[1].Coordinates() != "42.1, -72.6" {
+		t.Fatalf("places = %+v, %v", places, err)
+	}
+	if again, err := s.weather.search(places[1].Coordinates()); err != nil || again[0].Latitude != places[1].Latitude || again[0].Longitude != places[1].Longitude {
+		t.Errorf("its coordinates stand for %+v, %v", again, err)
+	}
+	if full, err := s.weather.search(places[1].Name); err != nil || len(full) != 1 || full[0] != places[1] {
+		t.Errorf("its full name stands for %+v, %v", full, err)
+	}
+	if got := printable("A\nhost: x\x1b[2J"); got != "Ahost: x[2J" {
+		t.Errorf("printable = %q", got)
+	}
+}
+
+func TestHereNeedsATown(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"city":"Springfield","region":"Illinois","country_code":"US","latitude":"39.8017","longitude":"-89.6437"}`: "Springfield, Illinois, US",
+		`{"country_code":"US","latitude":"37.751","longitude":"-97.822"}`:                                            "",
+		`{"city":"Springfield","latitude":"nil","longitude":"nil"}`:                                                  "",
+		`{"city":"Springfield","latitude":"NaN","longitude":"0"}`:                                                    "",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+		c := newWeatherClient()
+		c.hereURL = server.URL
+		p, err := c.here()
+		if p.Name != want || (err == nil) != (want != "") || want != "" && p.Coordinates() != "39.8, -89.6" {
+			t.Errorf("%s gave %+v, %v", body, p, err)
+		}
+		server.Close()
+	}
+}

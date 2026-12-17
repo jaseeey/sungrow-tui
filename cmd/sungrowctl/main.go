@@ -11,6 +11,7 @@ import (
 
 	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
+	"sungrow-manager/internal/forecast"
 	"sungrow-manager/internal/logging"
 	mdb "sungrow-manager/internal/modbus"
 	"sungrow-manager/internal/output"
@@ -26,6 +27,8 @@ func main() {
 	}
 	sub := os.Args[1]
 	switch sub {
+	case "setup":
+		must(runSetup(os.Args[2:]))
 	case "ping":
 		must(runPing(os.Args[2:]))
 	case "limit":
@@ -47,6 +50,7 @@ func main() {
 func usage() {
 	fmt.Fprintf(os.Stderr, "sungrowctl <command> [flags]\n\n")
 	fmt.Fprintf(os.Stderr, "Commands:\n")
+	fmt.Fprintf(os.Stderr, "  setup\t\tFind the inverter and set the forecast's town\n")
 	fmt.Fprintf(os.Stderr, "  ping\t\tRead and print device serial\n")
 	fmt.Fprintf(os.Stderr, "  limit get\tRead export limit enable/value\n")
 	fmt.Fprintf(os.Stderr, "  metrics\tSingle-shot metrics (JSON/table)\n")
@@ -285,8 +289,16 @@ func runDash(args []string) error {
 	}
 	// No Close: it would wait for a read in progress, and exiting drops the connection anyway.
 	reader := sg.Reader{C: cli, Logger: nil}
+	var service *forecast.Service
+	if c.Forecast.Location != "" {
+		path, err := forecast.MemoryPath(c.Host, c.Port, c.UnitID)
+		if err != nil {
+			return err
+		}
+		service = forecast.New(c.Forecast.Location, path)
+	}
 	if !*canControl {
-		return tui.RunDashboard(&reader, c, nil)
+		return tui.RunDashboard(&reader, c, nil, service)
 	}
 	path, err := control.SessionPath(c.Host, c.Port, c.UnitID)
 	if err != nil {
@@ -296,7 +308,7 @@ func runDash(args []string) error {
 	if err != nil {
 		return err
 	}
-	return tui.RunDashboard(&reader, c, controller)
+	return tui.RunDashboard(&reader, c, controller, service)
 }
 
 func runProbe(args []string) error {

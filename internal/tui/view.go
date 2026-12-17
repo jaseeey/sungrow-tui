@@ -86,6 +86,7 @@ func (m model) flowView() string {
 		m.drawNode(c, l, node(n), v)
 	}
 	m.drawInverter(c, l)
+	m.drawForecast(c, l)
 	m.drawToday(c, l)
 	if l.graphHeight > 0 {
 		m.drawHistory(c, l)
@@ -481,7 +482,7 @@ func (m model) detailLines() []labeled {
 	number := func(field, format string, v float64) string {
 		return d.Text(field, fmt.Sprintf(format, v))
 	}
-	return []labeled{
+	return append([]labeled{
 		{"String 1", number("mppt1_voltage_v", "%.1f V", d.MPPT1VoltageV) + "  " + number("mppt1_current_a", "%.1f A", d.MPPT1CurrentA)},
 		{"String 2", number("mppt2_voltage_v", "%.1f V", d.MPPT2VoltageV) + "  " + number("mppt2_current_a", "%.1f A", d.MPPT2CurrentA)},
 		{"String 3", number("mppt3_voltage_v", "%.1f V", d.MPPT3VoltageV) + "  " + number("mppt3_current_a", "%.1f A", d.MPPT3CurrentA)},
@@ -490,5 +491,5 @@ func (m model) detailLines() []labeled {
 		{"Inverter power", d.Text("inverter_power_w", formatPower(d.InverterPowerW))},
 		{"Inverter loss", d.Text("inverter_loss_w", formatPower(d.InverterLossW))},
 		{"Reading every", m.interval.String()},
-	}
+	}, m.forecastLines()...)
 }

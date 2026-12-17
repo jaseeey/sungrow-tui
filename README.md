@@ -14,13 +14,25 @@ You need Go 1.24 or later, and Modbus TCP reachable on the inverter (port 502).
 
 ```bash
 go build ./cmd/sungrowctl
-./sungrowctl dash --host 192.168.1.100
+./sungrowctl setup
+./sungrowctl dash
 ```
+
+`setup` asks for the inverter's address, or scans your network for it, and for a town for the [solar
+forecast](#solar-forecast). It can be run again to change them, and keeps the rest of the config file. To try the
+dashboard without it, use `dash --host 192.168.1.100`.
+
+The scan asks each address on your private networks for a Sungrow serial number and changes nothing. When there is no
+inverter on this computer's network, it looks for a router in each 192.168.x.0 network and scans those that have one. Of
+a network with more than about 1,000 addresses, only the 256 around this computer are scanned. You can also type a
+network to scan as the address, such as 192.168.1.0/24. The scan needs `--port` or `--unit` when those are not 502 and
+1. Reserve the inverter's address in your router, or it may change later.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
+| `setup` | Find the inverter and set the forecast's town. |
 | `dash` | Full-screen dashboard with an animated power flow and today's totals. |
 | `metrics` | One reading as JSON. |
 | `watch` | A reading every interval, as JSON lines or a table with `-o table`. |
@@ -56,6 +68,29 @@ larger windows. It is worked out as solar plus battery power minus the inverter'
 
 Grid power is positive when importing and battery power is positive when discharging. Values that could not be read show
 as `—`, or `null` in JSON.
+
+## Solar forecast
+
+Set a location to see how much solar energy to expect today and tomorrow. It is off by default. `sungrowctl setup` lists
+the towns to choose from and saves the position of yours, or you can add it to the config file:
+
+```yaml
+forecast:
+  location: Springfield, Illinois # a town with its state or country, or a latitude and longitude such as 39.8, -89.6
+```
+
+The estimate compares what the panels have made with the sunlight there was, over up to 14 days, and applies that to the
+forecast. It needs no panel sizes, works after a few hours of sun and improves as the dashboard is used on more days.
+What the home uses in a day is only learned when the dashboard is open after 8 pm, so there is no warning before then.
+Days when an export limit held the panels back make it read low. The box turns yellow when the solar expected tomorrow,
+or today before the morning, is less than the home uses in a day, so the battery may not be refilled. It appears when
+the window has room to the right of the solar box, and the details view always shows it.
+
+The weather comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which is free for non-commercial use. A town's
+name is sent to it once to find its position. After that the position, rounded to about 10 km, is sent about once an hour.
+
+`setup` can also guess the town from your internet connection, if you ask it to. That shows your internet address to
+[GeoJS](https://www.geojs.io/), and can be well off, especially with a VPN.
 
 ## Battery control
 
@@ -94,6 +129,7 @@ Flags override environment variables, which override the config file.
 | `-o` | `SUNGROW_OUTPUT` | `output` | `json` |
 | | `SUNGROW_MORNING` | `dashboard.morning` | `07:00` |
 | | `SUNGROW_IMPORT_ALERT_W` | `dashboard.import_alert_w` | `200` |
+| | `SUNGROW_LOCATION` | `forecast.location` | off |
 
 The config file is `~/.config/sungrow-manager/config.yaml`, or under `$XDG_CONFIG_HOME` when that is set:
 

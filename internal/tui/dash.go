@@ -8,6 +8,7 @@ import (
 
 	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
+	"sungrow-manager/internal/forecast"
 	sg "sungrow-manager/internal/sungrow"
 )
 
@@ -53,7 +54,8 @@ type model struct {
 	isPaused    bool
 	showDetails bool
 
-	battery batteryControl
+	battery  batteryControl
+	forecast solarForecast
 }
 
 func NewModel(reader *sg.Reader, cfg config.Config) model {
@@ -136,7 +138,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastUpdate = time.Now()
 			m.lastTook = msg.took
 		}
-		return m.record().readBatteryInfo()
+		next, readBattery := m.record().readBatteryInfo()
+		next, refresh := next.refreshForecast()
+		return next, tea.Batch(readBattery, refresh)
+	case forecastMsg:
+		return m.forecasted(msg), nil
 	case batteryInfoMsg:
 		if msg.err == nil {
 			m.batteryInfo = msg.battery
@@ -171,11 +177,15 @@ func (m model) advanceArrows() model {
 	return m
 }
 
-// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil.
-func RunDashboard(reader *sg.Reader, cfg config.Config, controller *control.Controller) error {
+// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil, and the
+// forecast is when service is.
+func RunDashboard(reader *sg.Reader, cfg config.Config, controller *control.Controller, service *forecast.Service) error {
 	m := NewModel(reader, cfg)
 	if controller != nil { // a nil pointer in the interface would not be nil
 		m.battery.controller = controller
+	}
+	if service != nil {
+		m.forecast.service = service
 	}
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	_, err := p.Run()
