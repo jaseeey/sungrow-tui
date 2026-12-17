@@ -99,6 +99,27 @@ func TestDroppedConnectionIsRetriedOnce(t *testing.T) {
 	}
 }
 
+func TestWriteSendsOneRegister(t *testing.T) {
+	var got []byte
+	_, c := startServer(t, func(_ int32, req []byte) []byte {
+		got = append([]byte{}, req[7:12]...)
+		return got
+	})
+	if err := c.WriteHolding(13050, 0xBB); err != nil {
+		t.Fatal(err)
+	}
+	if want := []byte{6, 0x32, 0xFA, 0, 0xBB}; string(got) != string(want) {
+		t.Errorf("sent % x, want % x", got, want)
+	}
+}
+
+func TestRefusedWriteIsAnError(t *testing.T) {
+	_, c := startServer(t, func(_ int32, req []byte) []byte { return []byte{req[7] | 0x80, 2} })
+	if err := c.WriteHolding(13050, 0xBB); err == nil {
+		t.Error("want a Modbus exception")
+	}
+}
+
 func TestSilentInverterTimesOutThenRecovers(t *testing.T) {
 	_, c := startServer(t, func(n int32, req []byte) []byte {
 		if n == 1 {

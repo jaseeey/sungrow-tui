@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"sungrow-manager/internal/config"
+	"sungrow-manager/internal/control"
 	sg "sungrow-manager/internal/sungrow"
 )
 
@@ -45,6 +46,8 @@ type model struct {
 	phase       [nodeCount]float64 // how far the arrows on each line have moved, in cells
 	isPaused    bool
 	showDetails bool
+
+	battery batteryControl
 }
 
 func NewModel(reader *sg.Reader, cfg config.Config) model {
@@ -85,10 +88,13 @@ func frameCmd() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		m.battery.status.Note = "" // any key dismisses it
+		if next, cmd, isHandled := m.controlKey(msg.String()); isHandled {
+			return next, cmd
+		}
 		switch msg.String() {
 		case "q", "Q", "ctrl+c":
-			m.quitting = true
-			return m, tea.Quit
+			return m.quit()
 		case "r", "R":
 			return m.startFetch()
 		case "a", "A":
@@ -104,7 +110,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		next, fetch := m.startFetch()
 		return next, tea.Batch(fetch, m.tickCmd())
 	case frameMsg:
-		return m.advanceArrows(), frameCmd()
+		next, check := m.advanceArrows().checkBattery()
+		return next, tea.Batch(check, frameCmd())
+	case controlMsg:
+		return m.controlled(msg)
+	case limitsMsg:
+		return m.limited(msg), nil
 	case metricsMsg:
 		m.fetching = false
 		if msg.err != nil {
@@ -146,8 +157,13 @@ func (m model) advanceArrows() model {
 	return m
 }
 
-func RunDashboard(reader *sg.Reader, cfg config.Config) error {
-	p := tea.NewProgram(NewModel(reader, cfg), tea.WithAltScreen())
+// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil.
+func RunDashboard(reader *sg.Reader, cfg config.Config, controller *control.Controller) error {
+	m := NewModel(reader, cfg)
+	if controller != nil { // a nil pointer in the interface would not be nil
+		m.battery.controller = controller
+	}
+	p := tea.NewProgram(m, tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }

@@ -1,11 +1,12 @@
 # Sungrow Manager
 
-A read-only terminal app for Sungrow hybrid inverters. It reads the inverter directly over your local network using
-Modbus TCP, with no iSolarCloud account needed, and shows solar, home, battery and grid power.
+A terminal app for Sungrow hybrid inverters. It reads the inverter directly over your local network using Modbus TCP,
+with no iSolarCloud account needed, and shows solar, home, battery and grid power. It only reads, unless you turn on
+[battery control](#battery-control).
 
-It is written for an SH15T with an SBH battery. Register numbers follow the community
-[SHx register map](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant) and solar, home
-and grid readings have been checked against a real SH15T. The battery's charge and discharge direction has not yet.
+It is written for an SH15T with an SBH battery. Register numbers follow the community [SHx register
+map](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant) and solar, home, grid and battery discharge
+readings have been checked against a real SH15T.
 
 ## Getting started
 
@@ -29,7 +30,7 @@ go build ./cmd/sungrowctl
 
 In the dashboard, `a` pauses the animation, `d` switches between the flow and the string, battery and inverter details,
 `r` refreshes and `q` quits. The flow needs a terminal of at least 77×23 and grows with the window; smaller ones
-show a list instead. Windows of 31 rows or more also show a rolling graph of the last 10 minutes,
+show a list instead. Windows of 33 rows or more also show a rolling graph of the last 10 minutes,
 or of the last 60 readings when the interval is longer than 10 seconds. It is not saved when you quit.
 
 Each arrow has the colour of the source it stands for. The inverter only reports totals, so this is an estimate: solar
@@ -41,6 +42,29 @@ larger windows. It is worked out as solar plus battery power minus the inverter'
 
 Grid power is positive when importing and battery power is positive when discharging. Values that could not be read show
 as `—`, or `null` in JSON.
+
+## Battery control
+
+`dash --control` adds keys to charge or discharge the battery at a set power for a set time:
+
+| Key | Action |
+|---|---|
+| `c` / `x` | Set up a charge or discharge. Arrow keys change the power and duration, `enter` then `y` starts it. |
+| `s` | Stop, and return to self-consumption. |
+
+The power is the battery's, not the grid's: discharging at 5 kW while the home uses 2 kW exports about 3 kW. The
+inverter's own battery level, power and export limits still apply.
+
+The dashboard has to stay open, as the inverter has no timer. Quitting stops the session first. If the app or connection
+is lost, the inverter should return to self-consumption within a minute, using the timeout of its external EMS mode.
+
+Reopening the dashboard with `--control` within that minute carries on with the same end time. A session that something
+else started is shown too, and can be stopped after confirming.
+
+Discharging, and the return to self-consumption when the app goes quiet, have been checked on a real SH15T. Charging has
+only been tested against a simulated inverter. Sungrow's protocol says settings cannot be written often through its
+WiNet-S, WiNet-S2 and Logger1000 modules, and this writes one every 20 seconds, so the inverter's own LAN port is the
+better choice.
 
 ## Configuration
 
@@ -68,4 +92,4 @@ interval: 5s
 go vet ./... && go test -race ./...
 ```
 
-The app never writes to the inverter.
+Only `internal/control` writes to the inverter.

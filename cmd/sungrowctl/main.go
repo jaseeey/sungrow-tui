@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"sungrow-manager/internal/config"
+	"sungrow-manager/internal/control"
 	"sungrow-manager/internal/logging"
 	mdb "sungrow-manager/internal/modbus"
 	"sungrow-manager/internal/output"
@@ -51,7 +52,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, "  metrics\tSingle-shot metrics (JSON/table)\n")
 	fmt.Fprintf(os.Stderr, "  watch\t\tStream metrics\n")
 	fmt.Fprintf(os.Stderr, "  probe\t\tRead-only register dump\n")
-	fmt.Fprintf(os.Stderr, "  dash\t\tInteractive dashboard (full-screen)\n")
+	fmt.Fprintf(os.Stderr, "  dash\t\tInteractive dashboard (full-screen); --control allows charging and discharging\n")
 }
 
 func must(err error) {
@@ -261,6 +262,7 @@ func runWatch(args []string) error {
 
 func runDash(args []string) error {
 	fs := flag.NewFlagSet("dash", flag.ContinueOnError)
+	canControl := fs.Bool("control", false, "Allow charging and discharging the battery")
 	fs.SetOutput(os.Stderr)
 	host, port, unit, timeout, interval, _, verbose, configPath := commonFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -280,7 +282,18 @@ func runDash(args []string) error {
 	}
 	// No Close: it would wait for a read in progress, and exiting drops the connection anyway.
 	reader := sg.Reader{C: cli, Logger: nil}
-	return tui.RunDashboard(&reader, c)
+	if !*canControl {
+		return tui.RunDashboard(&reader, c, nil)
+	}
+	path, err := control.SessionPath(c.Host, c.Port, c.UnitID)
+	if err != nil {
+		return err
+	}
+	controller, err := control.New(cli, path)
+	if err != nil {
+		return err
+	}
+	return tui.RunDashboard(&reader, c, controller)
 }
 
 func runProbe(args []string) error {

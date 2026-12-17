@@ -20,10 +20,10 @@ type Client interface {
 	Close() error
 }
 
-// TCPClient reads registers over one Modbus TCP connection, opening it on demand. It is safe for concurrent use.
+// TCPClient reads and writes registers over one Modbus TCP connection, opening it on demand. It is safe for concurrent use.
 type TCPClient struct {
 	dialTimeout time.Duration
-	mu          sync.Mutex // held for a whole read, so a retry cannot close a connection another read is using
+	mu          sync.Mutex // held for a whole request, so a retry cannot close a connection another is using
 	handler     *gx.TCPClientHandler
 	client      gx.Client
 }
@@ -47,33 +47,39 @@ func (c *TCPClient) Connect() error {
 }
 
 func (c *TCPClient) ReadInput(addr, qty uint16) ([]byte, error) {
-	return c.read(c.client.ReadInputRegisters, addr, qty)
+	return c.request(c.client.ReadInputRegisters, addr, qty)
 }
 
 func (c *TCPClient) ReadHolding(addr, qty uint16) ([]byte, error) {
-	return c.read(c.client.ReadHoldingRegisters, addr, qty)
+	return c.request(c.client.ReadHoldingRegisters, addr, qty)
 }
 
-type readFunc func(ctx context.Context, addr, qty uint16) ([]byte, error)
+// WriteHolding sets one register. A dropped connection can repeat the write, so it must be safe to send twice.
+func (c *TCPClient) WriteHolding(addr, value uint16) error {
+	_, err := c.request(c.client.WriteSingleRegister, addr, value)
+	return err
+}
 
-// read retries once when the connection was dropped, which is normal after an idle spell. Timeouts are left to the
+type requestFunc func(ctx context.Context, addr, qtyOrValue uint16) ([]byte, error)
+
+// request retries once when the connection was dropped, which is normal after an idle spell. Timeouts are left to the
 // caller's next poll so that an offline inverter is reported promptly.
-func (c *TCPClient) read(fn readFunc, addr, qty uint16) ([]byte, error) {
+func (c *TCPClient) request(fn requestFunc, addr, qtyOrValue uint16) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	b, err := c.attempt(fn, addr, qty)
+	b, err := c.attempt(fn, addr, qtyOrValue)
 	if err == nil || isException(err) || isTimeout(err) || errors.Is(err, ErrConnect) {
 		return b, err
 	}
-	return c.attempt(fn, addr, qty)
+	return c.attempt(fn, addr, qtyOrValue)
 }
 
-// attempt reads once and closes the connection on any failure other than a Modbus exception.
-func (c *TCPClient) attempt(fn readFunc, addr, qty uint16) ([]byte, error) {
+// attempt sends once and closes the connection on any failure other than a Modbus exception.
+func (c *TCPClient) attempt(fn requestFunc, addr, qtyOrValue uint16) ([]byte, error) {
 	if err := c.Connect(); err != nil {
 		return nil, err
 	}
-	b, err := fn(context.Background(), addr, qty)
+	b, err := fn(context.Background(), addr, qtyOrValue)
 	if err != nil && !isException(err) {
 		_ = c.handler.Close()
 	}

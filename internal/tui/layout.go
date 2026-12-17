@@ -3,6 +3,8 @@ package tui
 // layout places everything in the window. The lines take whatever the boxes leave.
 type layout struct {
 	width, height       int
+	top                 int // the first row of the diagram, below the toolbar
+	bottom              int // rows below the totals or graph, the last of them for the keys
 	boxWidth, boxHeight int
 	hub                 point // the middle of the inverter, where the lines meet
 	hubReach            point // how far the inverter's box extends from its middle; zero when it is only a crossing
@@ -10,10 +12,9 @@ type layout struct {
 }
 
 const (
-	diagramTop    = 2 // below the header and a blank row
+	toolbarHeight = 3
 	totalsHeight  = 4
-	reservedRows  = diagramTop + totalsHeight + 2 // the last two are for problems and keys
-	roomyRows     = 25                            // what the diagram needs for large numbers and an inverter box
+	roomyRows     = 25 // what the diagram needs for large numbers and an inverter box
 	compactHeight = 4
 	roomyHeight   = 9
 	fullHubRows   = 31 // what it needs for an inverter box as large as the others
@@ -24,15 +25,16 @@ const (
 )
 
 func layoutFor(width, height int) layout {
-	l := layout{width: width, height: height, boxHeight: compactHeight}
+	l := layout{width: width, height: height, top: toolbarHeight, bottom: 1, boxHeight: compactHeight}
 	l.boxWidth = min(max(width*3/10, boxTextWidth+4), 36) | 1 // odd, so the line above and below is centered
 	if height >= graphMinWindowHeight {
-		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight)
-		if room := height - reservedRows - roomyRows; room >= graphMinHeight {
+		l.top, l.bottom = l.top+1, l.bottom+1
+		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight-2)
+		if room := height - l.top - totalsHeight - l.bottom - roomyRows; room >= graphMinHeight {
 			l.graphHeight = min(l.graphHeight, room)
 		}
 	}
-	rows := height - l.graphHeight - reservedRows
+	rows := height - l.graphHeight - l.top - totalsHeight - l.bottom
 	if rows >= roomyRows {
 		l.boxHeight, l.hubReach = roomyHeight, point{7, 1}
 	}
@@ -43,7 +45,7 @@ func layoutFor(width, height int) layout {
 		l.boxWidth = min(l.boxWidth, (width-2*minLineLength)/3|1)
 		l.hubReach = point{l.boxWidth / 2, l.boxHeight / 2}
 	}
-	l.hub = point{width / 2, diagramTop + (rows-1)/2}
+	l.hub = point{width / 2, l.top + (rows-1)/2}
 	return l
 }
 
@@ -58,7 +60,7 @@ func (l layout) spareRows() int {
 
 // totalsTop is the first row of today's totals. The graph follows them after a blank row.
 func (l layout) totalsTop() int {
-	return l.height - l.graphHeight - totalsHeight - 2
+	return l.height - l.graphHeight - totalsHeight - l.bottom
 }
 
 // corner is the top left of a node's box.
@@ -66,9 +68,9 @@ func (l layout) corner(n node) point {
 	sideY := l.hub.y - l.boxHeight/2
 	switch n {
 	case solar:
-		return point{l.hub.x - l.boxWidth/2, diagramTop}
+		return point{l.hub.x - l.boxWidth/2, l.top}
 	case home:
-		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - diagramTop + 1 - l.boxHeight}
+		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - l.top + 1 - l.boxHeight}
 	case battery:
 		return point{0, sideY}
 	}

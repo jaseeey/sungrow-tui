@@ -75,7 +75,11 @@ func (m model) size() (width, height int) {
 func (m model) flowView() string {
 	l := m.layout()
 	c := newCanvas(l.width, l.height)
-	m.drawHeader(c)
+	message, color := m.controlText()
+	if problems := m.problems(); color == dimColor && len(problems) > 0 {
+		message, color = problems[0], errorColor
+	}
+	m.drawToolbar(c, message, color)
 	nodes := m.nodes()
 	for n, v := range nodes {
 		m.drawLine(c, l, node(n), nodes)
@@ -86,13 +90,8 @@ func (m model) flowView() string {
 	if l.graphHeight > 0 {
 		drawGraph(c, l.totalsTop()+totalsHeight+1, l.graphHeight-1, m.history, m.graphWindow(), m.nodes())
 	}
-	if problems := m.problems(); len(problems) > 0 {
-		c.text(0, l.height-2, problems[0], errorColor)
-		if utf8.RuneCountInString(problems[0]) > l.width {
-			c.text(l.width-1, l.height-2, "…", errorColor)
-		}
-	}
 	m.drawKeys(c)
+	m.drawPanel(c)
 	return c.String()
 }
 
@@ -100,20 +99,49 @@ func (m model) layout() layout {
 	return layoutFor(m.size())
 }
 
-func (m model) drawHeader(c canvas) {
+// drawToolbar draws the inverter's name, what is going on, and how fresh the readings are. It loses its border in windows
+// too small to spare the rows.
+func (m model) drawToolbar(c canvas, message string, color lipgloss.Color) {
 	width := len(c[0])
-	c.text(0, 0, fmt.Sprintf("Sungrow  %s (unit %d)", m.host, m.unitID), textColor)
-	status, color := "connecting…", dimColor
+	title := fmt.Sprintf("Sungrow %s (unit %d)", m.host, m.unitID)
+	status, statusColor := m.connectionText()
+	statusWidth := utf8.RuneCountInString(status)
+	if !hasToolbarBox(width, len(c)) {
+		c.text(0, 0, title, textColor)
+		c.text(width-statusWidth-2, 0, "  "+status, statusColor)
+		c.text(0, 1, shortened(message, width), color)
+		return
+	}
+	title = shortened(title, width-6)
+	c.box(point{0, 0}, width, toolbarHeight, title, dimColor)
+	c.text(3, 0, title, textColor)
+	c.text(2, 1, shortened(message, width-statusWidth-6), color)
+	c.text(width-statusWidth-2, 1, status, statusColor)
+}
+
+func hasToolbarBox(width, height int) bool {
+	return width >= 50 && height >= 15
+}
+
+func (m model) connectionText() (string, lipgloss.Color) {
 	switch {
 	case m.isLive():
-		status, color = "● live  "+m.lastUpdate.Format(time.TimeOnly), batteryColor
+		return "● live  " + m.lastUpdate.Format(time.TimeOnly), batteryColor
 	case !m.lastUpdate.IsZero():
-		status, color = "○ offline  last reading "+m.lastUpdate.Format(time.TimeOnly), errorColor
+		return "○ offline  last reading " + m.lastUpdate.Format(time.TimeOnly), errorColor
 	case m.lastErr != nil:
-		status, color = "○ offline  no reading yet", errorColor
+		return "○ offline  no reading yet", errorColor
 	}
-	status = "  " + status
-	c.text(width-utf8.RuneCountInString(status), 0, status, color)
+	return "connecting…", dimColor
+}
+
+// shortened cuts text that does not fit, marking the cut.
+func shortened(text string, width int) string {
+	runes := []rune(text)
+	if len(runes) <= width {
+		return text
+	}
+	return string(runes[:max(width-1, 0)]) + "…"
 }
 
 // isLive reports whether the last reading is recent enough to stand for what is happening now. A read can take several
@@ -338,7 +366,11 @@ func (m model) drawKeys(c canvas) {
 	if m.showDetails {
 		details = "d diagram"
 	}
-	c.text(0, len(c)-1, strings.Join([]string{details, animation, "r refresh", "q quit"}, "   "), dimColor)
+	keys := []string{details, animation, "r refresh", "q quit"}
+	if m.battery.controller != nil {
+		keys = append([]string{"c charge", "x discharge", "s stop"}, keys...)
+	}
+	c.text(0, len(c)-1, strings.Join(keys, "   "), dimColor)
 }
 
 // listView draws labeled lines, centered and spaced out when there is room, with any problems in full above the keys.
@@ -349,11 +381,15 @@ func (m model) listView(width, height int, lines []labeled) string {
 		problems = strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
 	}
 	left, top, spacing := 0, 2, 1
-	if room := height - len(problems) - 4; width >= flowMinWidth && room >= 2*len(lines) {
-		left, top, spacing = (width-listWidth)/2, 2+(room-2*len(lines))/2, 2
+	if hasToolbarBox(width, height) {
+		left, top = 2, toolbarHeight
+	}
+	if room := height - len(problems) - top - 2; width >= flowMinWidth && room >= 2*len(lines) {
+		left, top, spacing = (width-listWidth)/2, top+(room-2*len(lines))/2, 2
 	}
 	c := newCanvas(width, height)
-	m.drawHeader(c)
+	message, color := m.controlText()
+	m.drawToolbar(c, message, color)
 	for i, line := range lines {
 		c.text(left, top+i*spacing, line.label, dimColor)
 		c.text(left+valueColumn, top+i*spacing, line.value, textColor)
@@ -364,6 +400,7 @@ func (m model) listView(width, height int, lines []labeled) string {
 	}
 	c.text(0, height-1, strings.Repeat(" ", width), textColor)
 	m.drawKeys(c)
+	m.drawPanel(c)
 	return c.String()
 }
 

@@ -54,7 +54,7 @@ func (c canvas) centered(x, y, width int, s string, color lipgloss.Color) {
 
 func (c canvas) box(corner point, width, height int, title string, color lipgloss.Color) {
 	x, y := corner.x, corner.y
-	c.text(x, y, "╭─ "+title+" "+strings.Repeat("─", width-5-len(title))+"╮", color)
+	c.text(x, y, "╭─ "+title+" "+strings.Repeat("─", width-5-utf8.RuneCountInString(title))+"╮", color)
 	for row := y + 1; row < y+height-1; row++ {
 		c.text(x, row, "│", color)
 		c.text(x+width-1, row, "│", color)

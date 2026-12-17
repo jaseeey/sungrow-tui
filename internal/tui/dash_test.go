@@ -243,7 +243,7 @@ func TestDiagramFillsAnyWindow(t *testing.T) {
 				t.Fatalf("%dx%d: view is %dx%d", width, height, lipgloss.Width(view), len(rows))
 			}
 			for _, corner := range []string{"╭", "╮", "╰", "╯"} {
-				want := 5 // four nodes and today's totals
+				want := 6 // the toolbar, four nodes and today's totals
 				if l.isRoomy() {
 					want++ // the inverter
 				}
