@@ -67,6 +67,14 @@ func newFakeInverter() *fakeInverter {
 	f.input[13022] = 5000
 	f.input[13023] = 756
 	f.put32(13034, 3000)
+	for reg := uint16(13026); reg <= 13045; reg++ {
+		if _, isSet := f.input[reg]; !isSet {
+			f.input[reg] = 0
+		}
+	}
+	f.input[13002] = 412
+	f.input[13026], f.input[13036] = 51, 4
+	f.input[13040], f.input[13045] = 98, 183
 	return f
 }
 
@@ -93,6 +101,12 @@ func TestReadMetricsDecodesEveryValue(t *testing.T) {
 		{"export_power_w", m.ExportPowerW, 1000},
 		{"grid_power_w", m.GridPowerW, -1000},
 		{"inverter_power_w", m.InverterPowerW, 3000},
+		{"pv_today_kwh", m.PVTodayKWh, 41.2},
+		{"battery_discharge_today_kwh", m.BatteryDischargeTodayKWh, 5.1},
+		{"import_today_kwh", m.ImportTodayKWh, 0.4},
+		{"battery_charge_today_kwh", m.BatteryChargeTodayKWh, 9.8},
+		{"export_today_kwh", m.ExportTodayKWh, 18.3},
+		{"home_today_kwh", m.HomeTodayKWh, 18.6},
 	} {
 		if math.Abs(tc.got-tc.want) > 1e-6 || !m.Valid[tc.key] {
 			t.Errorf("%s = %v (valid %v), want %v", tc.key, tc.got, m.Valid[tc.key], tc.want)
@@ -121,6 +135,48 @@ func TestReadMetricsKeepsOtherBlocksWhenOneFails(t *testing.T) {
 	}
 	if m.Valid["battery_power_w"] || !m.Valid["home_load_w"] || len(m.Notes) != 1 {
 		t.Errorf("valid = %v, notes = %v", m.Valid, m.Notes)
+	}
+}
+
+func TestInverterLoss(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		pv, battery, inverter int32
+		want                  float64
+	}{
+		{"battery idle", 12841, 0, 12391, 450},
+		{"charging", 8000, -5000, 2800, 200},
+		{"discharging", 0, 2500, 2400, 100},
+	} {
+		f := newFakeInverter()
+		f.put32(5017, tc.pv)
+		f.put32(5214, tc.battery)
+		f.put32(13034, tc.inverter)
+		m, err := (&Reader{C: f}).ReadMetrics()
+		if err != nil || m.InverterLossW != tc.want || !m.Valid["inverter_loss_w"] {
+			t.Errorf("%s: loss = %v, want %v, err = %v", tc.name, m.InverterLossW, tc.want, err)
+		}
+		delete(f.input, 5214)
+		if m, _ := (&Reader{C: f}).ReadMetrics(); m.Valid["inverter_loss_w"] {
+			t.Errorf("%s: loss shown without a battery reading", tc.name)
+		}
+	}
+}
+
+func TestHomeEnergyNeedsEveryCounter(t *testing.T) {
+	f := newFakeInverter()
+	f.input[13036] = 0xFFFF
+	m, err := (&Reader{C: f}).ReadMetrics()
+	if err != nil || m.Valid["home_today_kwh"] || !m.Valid["pv_today_kwh"] {
+		t.Errorf("valid = %v, err = %v", m.Valid, err)
+	}
+}
+
+func TestHomeEnergyIsNeverNegative(t *testing.T) {
+	f := newFakeInverter()
+	f.input[13002] = 0
+	if m, err := (&Reader{C: f}).ReadMetrics(); err != nil || m.HomeTodayKWh != 0 {
+		t.Errorf("home = %v, err = %v", m.HomeTodayKWh, err)
 	}
 }
 

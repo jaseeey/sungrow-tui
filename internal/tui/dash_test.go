@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"sungrow-manager/internal/config"
 	sg "sungrow-manager/internal/sungrow"
@@ -14,85 +15,319 @@ import (
 
 func flowMetrics(pv, load, export, battery float64) sg.Metrics {
 	return sg.Metrics{
-		PVPowerW: pv, HomeLoadW: load, ExportPowerW: export, BatteryPowerW: battery,
-		Valid: map[string]bool{"pv_power_w": true, "home_load_w": true, "export_power_w": true, "battery_power_w": true},
+		PVPowerW: pv, HomeLoadW: load, ExportPowerW: export, GridPowerW: -export, BatteryPowerW: battery,
+		BatterySOCPercent: 75.6,
+		Valid: map[string]bool{"pv_power_w": true, "home_load_w": true, "export_power_w": true, "grid_power_w": true,
+			"battery_power_w": true, "battery_soc_percent": true},
 	}
 }
 
-// flowLines reduces the diagram to "source power destination" lines without the arrows.
-func flowLines(m sg.Metrics) string {
-	var lines []string
-	for _, line := range strings.Split(renderFlowDiagram(m), "\n") {
-		line = strings.NewReplacer("═", "", "─", "", "▶", "").Replace(line)
-		lines = append(lines, strings.Join(strings.Fields(line), " "))
-	}
-	return strings.Join(lines, "\n")
+func showing(metrics sg.Metrics) model {
+	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{m: metrics})
+	return next.(model)
 }
 
-func TestFlowDiagram(t *testing.T) {
+func press(m model, key string) model {
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	return next.(model)
+}
+
+// dots returns the positions along a line, counted from its outer end, that hold a dot.
+func dots(m model, n node) []int {
+	rows := strings.Split(m.View(), "\n")
+	var found []int
+	for i, p := range m.layout().linePath(n) {
+		row := []rune(rows[p.y])
+		if p.x < len(row) && row[p.x] == '●' {
+			found = append(found, i)
+		}
+	}
+	return found
+}
+
+func TestDotsMoveWithThePower(t *testing.T) {
+	inward, outward, still := 1, -1, 0
 	for _, tc := range []struct {
-		name string
-		m    sg.Metrics
-		want []string
+		name    string
+		metrics sg.Metrics
+		want    [nodeCount]int // solar, battery, grid, home
 	}{
-		{"charging and exporting", flowMetrics(8000, 2000, 1000, -5000),
-			[]string{"PV 2.0 kW Home", "PV 5.0 kW Battery", "PV 1.0 kW Grid"}},
-		{"charging without export", flowMetrics(8000, 2000, 0, -6000),
-			[]string{"PV 2.0 kW Home", "PV 6.0 kW Battery"}},
-		{"night on battery", flowMetrics(0, 1500, 0, 1500),
-			[]string{"PV 0 W Home", "Battery 1.5 kW Home"}},
-		{"night on grid", flowMetrics(0, 1500, -1500, 0),
-			[]string{"PV 0 W Home", "Grid 1.5 kW Home"}},
-		{"battery topping up from grid", flowMetrics(1000, 2000, -4000, -3000),
-			[]string{"PV 1.0 kW Home", "Grid 1.0 kW Home", "Grid 3.0 kW Battery"}},
-		{"battery exporting", flowMetrics(0, 1000, 4000, 5000),
-			[]string{"PV 0 W Home", "Battery 1.0 kW Home", "Battery 4.0 kW Grid"}},
+		{"charging and exporting", flowMetrics(8000, 2000, 1000, -5000), [nodeCount]int{inward, outward, outward, outward}},
+		{"night on battery", flowMetrics(0, 1500, 0, 1500), [nodeCount]int{still, inward, still, outward}},
+		{"night on grid", flowMetrics(0, 1500, -1500, 0), [nodeCount]int{still, still, inward, outward}},
+		{"meter noise", flowMetrics(10, 20, -20, 30), [nodeCount]int{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, want := flowLines(tc.m), strings.Join(tc.want, "\n"); got != want {
-				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			for n := range nodeCount {
+				m := showing(tc.metrics)
+				before := dots(m, n)
+				m.phase[n] = 1
+				after := dots(m, n)
+				if tc.want[n] == still {
+					if len(before)+len(after) != 0 {
+						t.Errorf("node %d should be still, got %v then %v", n, before, after)
+					}
+					continue
+				}
+				gap := dotGap(n)
+				if len(before) == 0 || len(after) == 0 {
+					t.Fatalf("node %d has no dots", n)
+				}
+				if moved := (after[0] - before[0] + gap) % gap; moved != (tc.want[n]+gap)%gap {
+					t.Errorf("node %d moved %d of %d, want %d", n, moved, gap, tc.want[n])
+				}
 			}
 		})
 	}
 }
 
-func TestFlowDiagramEstimatesMissingBatteryPower(t *testing.T) {
-	m := flowMetrics(8000, 2000, 1000, 0)
-	delete(m.Valid, "battery_power_w")
-	if got := flowLines(m); !strings.Contains(got, "PV 5.0 kW Battery") {
-		t.Errorf("got:\n%s", got)
+func TestMorePowerMovesFaster(t *testing.T) {
+	m := showing(flowMetrics(8000, 2000, 1000, -5000))
+	next, cmd := m.Update(frameMsg{})
+	got := next.(model).phase
+	if cmd == nil {
+		t.Error("the next frame was not scheduled")
+	}
+	if !(got[battery] > got[grid] && got[grid] > 0) {
+		t.Errorf("phase after one frame = %v", got)
 	}
 }
 
-func TestFlowDiagramNeedsReadings(t *testing.T) {
-	if got := renderFlowDiagram(sg.Metrics{}); strings.Contains(got, "0 W") {
-		t.Errorf("missing readings shown as zero:\n%s", got)
+func TestPauseStopsTheDots(t *testing.T) {
+	m := press(showing(flowMetrics(8000, 2000, 1000, -5000)), "a")
+	next, cmd := m.Update(frameMsg{})
+	if next.(model).phase != m.phase {
+		t.Error("dots moved while paused")
+	}
+	if cmd == nil {
+		t.Error("frames must keep coming so that the animation can resume")
+	}
+	next, _ = press(m, "a").Update(frameMsg{})
+	if next.(model).phase == m.phase {
+		t.Error("dots did not resume")
 	}
 }
 
-func TestFormatPowerInline(t *testing.T) {
-	for watts, want := range map[float64]string{-5000: "-5.0 kW", -20: "-20 W", 999: "999 W", 1500: "1.5 kW"} {
-		if got := formatPowerInline(watts); got != want {
-			t.Errorf("formatPowerInline(%v) = %q, want %q", watts, got, want)
+func TestViewShowsReadings(t *testing.T) {
+	view := showing(flowMetrics(8000, 2000, 850, -5000)).View()
+	for _, want := range []string{"live", "8.0 kW", "2.0 kW", "5.0 kW charging", "76% ████████████░░░░", "850 W", "exporting"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q in:\n%s", want, view)
 		}
 	}
 }
 
-func TestFailedReadIsNotShownAsZero(t *testing.T) {
+func TestViewShowsTodaysEnergy(t *testing.T) {
+	metrics := flowMetrics(8000, 2000, 1000, -5000)
+	metrics.PVTodayKWh, metrics.Valid["pv_today_kwh"] = 41.2, true
+	m := showing(metrics)
+	rows := strings.Split(m.View(), "\n")
+	got := strings.Fields(rows[m.layout().height-3])
+	if strings.Join(got, " ") != "kWh 41.2 — — — — —" {
+		t.Errorf("today's row = %v", got)
+	}
+}
+
+func TestMissingReadingsAreNotShownAsZero(t *testing.T) {
 	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
-	view := next.View()
-	if !strings.Contains(view, "inverter offline") || strings.Contains(view, "0 W") || strings.Contains(view, "0.0") {
+	for _, m := range []model{next.(model), press(next.(model), "d"), showing(sg.Metrics{})} {
+		view := m.View()
+		if strings.Contains(view, "0 W") || strings.Contains(view, "0.0") || strings.Contains(view, "0%") ||
+			strings.Contains(view, "idle") || strings.Contains(view, "●─") {
+			t.Errorf("view:\n%s", view)
+		}
+	}
+	if view := next.View(); !strings.Contains(view, "inverter offline") || !strings.Contains(view, "○ offline") {
 		t.Errorf("view:\n%s", view)
 	}
 }
 
-func TestFailedReadKeepsLastMetrics(t *testing.T) {
-	var m tea.Model = NewModel(nil, config.Default())
-	m, _ = m.Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000)})
-	updated := m.(model).lastUpdate
-	m, _ = m.Update(metricsMsg{err: errors.New("inverter offline")})
-	if got := m.(model); got.metrics.PVPowerW != 8000 || got.lastUpdate != updated {
+func TestFailedReadFreezesLastMetrics(t *testing.T) {
+	m := showing(flowMetrics(8000, 2000, 1000, -5000))
+	next, _ := m.Update(metricsMsg{err: errors.New("inverter offline")})
+	got := next.(model)
+	if got.metrics.PVPowerW != 8000 || got.lastUpdate != m.lastUpdate {
 		t.Errorf("failed read changed the last good metrics: %+v", got.metrics)
+	}
+	if want := "○ offline  last reading " + m.lastUpdate.Format("15:04:05"); !strings.Contains(got.View(), want) {
+		t.Errorf("missing %q in:\n%s", want, got.View())
+	}
+	if moved, _ := got.Update(frameMsg{}); moved.(model).phase != got.phase {
+		t.Error("dots moved while offline")
+	}
+}
+
+func TestOldReadingIsNotLive(t *testing.T) {
+	m := showing(flowMetrics(8000, 2000, 1000, -5000))
+	m.lastUpdate = time.Now().Add(-time.Minute)
+	if view := m.View(); !strings.Contains(view, "○ offline") {
+		t.Errorf("a minute-old reading is shown as live:\n%s", view)
+	}
+}
+
+func TestSlowReadsStayLive(t *testing.T) {
+	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000), took: 25 * time.Second})
+	m := next.(model)
+	m.lastUpdate = time.Now().Add(-27 * time.Second)
+	if !m.isLive() {
+		t.Error("offline while the next slow read is still on time")
+	}
+	m.lastUpdate = time.Now().Add(-38 * time.Second)
+	if m.isLive() {
+		t.Error("still live after the next read is overdue")
+	}
+}
+
+func TestGoodReadRecoversFromFailure(t *testing.T) {
+	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
+	next, _ = next.Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000)})
+	if view := next.View(); !strings.Contains(view, "● live") || strings.Contains(view, "inverter offline") {
+		t.Errorf("view:\n%s", view)
+	}
+}
+
+func TestOfflineDiagramIsDimmed(t *testing.T) {
+	m := showing(flowMetrics(8000, 2000, 1000, -5000))
+	l := m.layout()
+	corner := l.corner(solar)
+	for _, want := range []bool{false, true} {
+		c := newCanvas(l.width, l.height)
+		m.drawNode(c, l, solar, m.nodes()[solar])
+		m.drawToday(c)
+		for _, p := range []point{corner, {corner.x + l.padding(), corner.y + 1}, {10, l.height - 3}} {
+			if got := c[p.y][p.x].color == dimColor; got != want {
+				t.Errorf("dimmed at %v = %v, want %v", p, got, want)
+			}
+		}
+		m.lastErr = errors.New("inverter offline")
+	}
+}
+
+func TestDiagramFillsAnyWindow(t *testing.T) {
+	metrics := flowMetrics(12300, 12300, -12300, 12300)
+	for width := flowMinWidth; width <= 240; width += 7 {
+		for height := flowMinHeight; height <= 80; height += 3 {
+			next, _ := showing(metrics).Update(tea.WindowSizeMsg{Width: width, Height: height})
+			m := next.(model)
+			m.isPaused = true
+			view := m.View()
+			rows := strings.Split(view, "\n")
+			l := m.layout()
+			if lipgloss.Width(view) != width || len(rows) != height {
+				t.Fatalf("%dx%d: view is %dx%d", width, height, lipgloss.Width(view), len(rows))
+			}
+			for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+				if strings.Count(view, corner) != 4 {
+					t.Fatalf("%dx%d: boxes overlap:\n%s", width, height, view)
+				}
+			}
+			for _, want := range []string{"12.3 kW discharging", "Exported", "q quit"} {
+				if !strings.Contains(view, want) {
+					t.Fatalf("%dx%d: %q is cut off:\n%s", width, height, want, view)
+				}
+			}
+			for n, edge := range map[node]point{solar: {0, -1}, home: {0, 1}, battery: {-1, 0}, grid: {1, 0}} {
+				path := l.linePath(n)
+				outer, inner := path[0], path[len(path)-1]
+				if r := []rune(rows[outer.y+edge.y])[outer.x+edge.x]; !strings.ContainsRune("│─", r) {
+					t.Fatalf("%dx%d: line %d does not touch its box:\n%s", width, height, n, view)
+				}
+				if (point{inner.x - edge.x, inner.y - edge.y}) != l.hub {
+					t.Fatalf("%dx%d: line %d does not reach the inverter:\n%s", width, height, n, view)
+				}
+			}
+		}
+	}
+}
+
+func TestDiagramGrowsWithTheWindow(t *testing.T) {
+	small, large := layoutFor(80, 24), layoutFor(160, 48)
+	if large.boxWidth <= small.boxWidth || large.boxHeight <= small.boxHeight ||
+		len(large.linePath(battery)) <= len(small.linePath(battery)) ||
+		len(large.linePath(solar)) <= len(small.linePath(solar)) {
+		t.Errorf("small %+v, large %+v", small, large)
+	}
+}
+
+func TestPhaseWrapsWithoutAJump(t *testing.T) {
+	for n := range nodeCount {
+		if phaseCycle%dotGap(n) != 0 {
+			t.Errorf("phase cycle %d does not fit a gap of %d", phaseCycle, dotGap(n))
+		}
+	}
+}
+
+func TestIdleThreshold(t *testing.T) {
+	m := showing(flowMetrics(49, 50, 0, 0))
+	if len(dots(m, solar)) != 0 || len(dots(m, home)) == 0 {
+		t.Errorf("49 W dots %v, 50 W dots %v", dots(m, solar), dots(m, home))
+	}
+}
+
+func TestOutOfRangeBatteryLevel(t *testing.T) {
+	metrics := flowMetrics(0, 0, 0, 0)
+	metrics.BatterySOCPercent = 6000
+	if view := showing(metrics).View(); !strings.Contains(view, "100% ████████████████ ") {
+		t.Errorf("view:\n%s", view)
+	}
+}
+
+func TestLongErrorsAreReadable(t *testing.T) {
+	long := strings.Repeat("cannot connect ", 10) + "refused"
+	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{err: errors.New(long)})
+	if view := next.View(); !strings.Contains(view, "…") {
+		t.Errorf("nothing shows that the error is cut off:\n%s", view)
+	}
+	if view := press(next.(model), "d").View(); !strings.Contains(view, "refused") {
+		t.Errorf("details do not show the whole error:\n%s", view)
+	}
+}
+
+func TestDetailsView(t *testing.T) {
+	metrics := flowMetrics(8000, 2000, 1000, -5000)
+	metrics.MPPT1VoltageV, metrics.Valid["mppt1_voltage_v"] = 401.5, true
+	metrics.InverterLossW, metrics.Valid["inverter_loss_w"] = 450, true
+	metrics.Notes = []string{"inverter power read failed: timeout"}
+	m := press(showing(metrics), "d")
+	for _, want := range []string{"401.5 V", "String 3", "Inverter loss     450 W", "inverter power read failed"} {
+		if !strings.Contains(m.View(), want) {
+			t.Errorf("missing %q in:\n%s", want, m.View())
+		}
+	}
+	if view := press(m, "d").View(); strings.Contains(view, "401.5 V") {
+		t.Error("second d should return to the diagram")
+	}
+}
+
+func TestViewFitsTheTerminal(t *testing.T) {
+	metrics := flowMetrics(12300, 12300, -12300, 12300)
+	metrics.Notes = []string{strings.Repeat("a long failure ", 20)}
+	cfg := config.Default()
+	cfg.Host = strings.Repeat("inverter.", 12)
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 77, Height: 22}, {Width: 77, Height: 21}, {Width: 76, Height: 22}, {Width: 50, Height: 12}} {
+		for _, key := range []string{"", "d"} {
+			next, _ := NewModel(nil, cfg).Update(metricsMsg{m: metrics})
+			next, _ = next.Update(size)
+			view := press(next.(model), key).View()
+			if lipgloss.Width(view) > size.Width || lipgloss.Height(view) > size.Height {
+				t.Errorf("%dx%d view for %dx%d terminal:\n%s",
+					lipgloss.Width(view), lipgloss.Height(view), size.Width, size.Height, view)
+			}
+			if !strings.Contains(view, "q quit") {
+				t.Errorf("keys are cut off at %dx%d:\n%s", size.Width, size.Height, view)
+			}
+			if key == "" && !strings.Contains(view, "12.3 kW discharging") {
+				t.Errorf("battery power is cut off at %dx%d:\n%s", size.Width, size.Height, view)
+			}
+		}
+	}
+}
+
+func TestFormatPower(t *testing.T) {
+	for watts, want := range map[float64]string{-5000: "-5.0 kW", -20: "-20 W", 999: "999 W", 1500: "1.5 kW"} {
+		if got := formatPower(watts); got != want {
+			t.Errorf("formatPower(%v) = %q, want %q", watts, got, want)
+		}
 	}
 }
 

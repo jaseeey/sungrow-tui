@@ -14,23 +14,32 @@ import (
 // Metrics is one reading of the inverter. Fields that could not be read stay zero and are absent from Valid, which is
 // keyed by JSON name.
 type Metrics struct {
-	Timestamp         time.Time       `json:"timestamp"`
-	PVPowerW          float64         `json:"pv_power_w"`
-	GridPowerW        float64         `json:"grid_power_w"`    // positive when importing
-	BatteryPowerW     float64         `json:"battery_power_w"` // positive when discharging
-	BatterySOCPercent float64         `json:"battery_soc_percent"`
-	BatteryVoltageV   float64         `json:"battery_voltage_v"`
-	MPPT1VoltageV     float64         `json:"mppt1_voltage_v"`
-	MPPT2VoltageV     float64         `json:"mppt2_voltage_v"`
-	MPPT3VoltageV     float64         `json:"mppt3_voltage_v"`
-	MPPT1CurrentA     float64         `json:"mppt1_current_a"`
-	MPPT2CurrentA     float64         `json:"mppt2_current_a"`
-	MPPT3CurrentA     float64         `json:"mppt3_current_a"`
-	InverterPowerW    float64         `json:"inverter_power_w"`
-	HomeLoadW         float64         `json:"home_load_w"`
-	ExportPowerW      float64         `json:"export_power_w"` // positive when exporting
-	Valid             map[string]bool `json:"-"`
-	Notes             []string        `json:"notes,omitempty"`
+	Timestamp         time.Time `json:"timestamp"`
+	PVPowerW          float64   `json:"pv_power_w"`
+	GridPowerW        float64   `json:"grid_power_w"`    // positive when importing
+	BatteryPowerW     float64   `json:"battery_power_w"` // positive when discharging
+	BatterySOCPercent float64   `json:"battery_soc_percent"`
+	BatteryVoltageV   float64   `json:"battery_voltage_v"`
+	MPPT1VoltageV     float64   `json:"mppt1_voltage_v"`
+	MPPT2VoltageV     float64   `json:"mppt2_voltage_v"`
+	MPPT3VoltageV     float64   `json:"mppt3_voltage_v"`
+	MPPT1CurrentA     float64   `json:"mppt1_current_a"`
+	MPPT2CurrentA     float64   `json:"mppt2_current_a"`
+	MPPT3CurrentA     float64   `json:"mppt3_current_a"`
+	InverterPowerW    float64   `json:"inverter_power_w"`
+	InverterLossW     float64   `json:"inverter_loss_w"` // derived: solar and battery power minus the AC output
+	HomeLoadW         float64   `json:"home_load_w"`
+	ExportPowerW      float64   `json:"export_power_w"` // positive when exporting
+
+	PVTodayKWh               float64 `json:"pv_today_kwh"`
+	HomeTodayKWh             float64 `json:"home_today_kwh"` // derived from the other counters
+	BatteryChargeTodayKWh    float64 `json:"battery_charge_today_kwh"`
+	BatteryDischargeTodayKWh float64 `json:"battery_discharge_today_kwh"`
+	ImportTodayKWh           float64 `json:"import_today_kwh"`
+	ExportTodayKWh           float64 `json:"export_today_kwh"`
+
+	Valid map[string]bool `json:"-"`
+	Notes []string        `json:"notes,omitempty"`
 }
 
 // MarshalJSON writes null for values that could not be read.
@@ -85,6 +94,8 @@ func (r *Reader) ReadMetrics() (Metrics, error) {
 		{"battery power", regBatteryPower, 2, m.decodeBatteryPower},
 		{"load and battery", regLoadPower, 16, m.decodeLoadAndBattery},
 		{"inverter power", regInverterPower, 2, m.decodeInverterPower},
+		{"solar energy", regPVToday, 1, m.decodeSolarEnergy},
+		{"battery and grid energy", regDischargeToday, 20, m.decodeBatteryAndGridEnergy},
 	}
 	var errs []error
 	for _, blk := range blocks {
@@ -103,6 +114,8 @@ func (r *Reader) ReadMetrics() (Metrics, error) {
 		}
 		blk.decode(block{b, blk.start})
 	}
+	m.deriveInverterLoss()
+	m.deriveHomeEnergy()
 	if len(errs) == len(blocks) {
 		return m, errors.Join(errs...)
 	}
@@ -139,6 +152,41 @@ func (m *Metrics) decodeLoadAndBattery(b block) {
 
 func (m *Metrics) decodeInverterPower(b block) {
 	m.setS32("inverter_power_w", &m.InverterPowerW, b, regInverterPower)
+}
+
+func (m *Metrics) decodeSolarEnergy(b block) {
+	m.setU16("pv_today_kwh", &m.PVTodayKWh, b, regPVToday)
+}
+
+func (m *Metrics) decodeBatteryAndGridEnergy(b block) {
+	m.setU16("battery_discharge_today_kwh", &m.BatteryDischargeTodayKWh, b, regDischargeToday)
+	m.setU16("import_today_kwh", &m.ImportTodayKWh, b, regImportToday)
+	m.setU16("battery_charge_today_kwh", &m.BatteryChargeTodayKWh, b, regChargeToday)
+	m.setU16("export_today_kwh", &m.ExportTodayKWh, b, regExportToday)
+}
+
+// deriveInverterLoss fills in the power lost in conversion, which the inverter does not report. It is not clamped, so a
+// negative value shows that the readings disagree.
+func (m *Metrics) deriveInverterLoss() {
+	if m.Valid["pv_power_w"] && m.Valid["battery_power_w"] && m.Valid["inverter_power_w"] {
+		m.InverterLossW = m.PVPowerW + m.BatteryPowerW - m.InverterPowerW
+		m.Valid["inverter_loss_w"] = true
+	}
+}
+
+// deriveHomeEnergy fills in the home's use, which the inverter does not count, from the energy that came in and went
+// out. Conversion losses are included in the result.
+func (m *Metrics) deriveHomeEnergy() {
+	for _, field := range []string{"pv_today_kwh", "battery_discharge_today_kwh", "import_today_kwh",
+		"battery_charge_today_kwh", "export_today_kwh"} {
+		if !m.Valid[field] {
+			return
+		}
+	}
+	in := m.PVTodayKWh + m.BatteryDischargeTodayKWh + m.ImportTodayKWh
+	out := m.BatteryChargeTodayKWh + m.ExportTodayKWh
+	m.HomeTodayKWh = math.Max(0, math.Round((in-out)*10)/10)
+	m.Valid["home_today_kwh"] = true
 }
 
 // setU16 stores a value in tenths unless the register holds the "not available" marker.

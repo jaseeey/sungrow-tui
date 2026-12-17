@@ -15,11 +15,16 @@ const (
 	regMPPT3Current   uint16 = 5016
 	regPVPower        uint16 = 5017  // U32, 1 W
 	regBatteryPower   uint16 = 5214  // S32, 1 W, positive when discharging; 13022 has no reliable sign
+	regPVToday        uint16 = 13002 // U16, 0.1 kWh, like the other daily counters
 	regLoadPower      uint16 = 13008 // S32, 1 W
 	regExportPower    uint16 = 13010 // S32, 1 W, negative when importing
 	regBatteryVoltage uint16 = 13020 // U16, 0.1 V
 	regBatterySOC     uint16 = 13023 // U16, 0.1 %
+	regDischargeToday uint16 = 13026
 	regInverterPower  uint16 = 13034 // S32, 1 W
+	regImportToday    uint16 = 13036
+	regChargeToday    uint16 = 13040
+	regExportToday    uint16 = 13045
 )
 
 // Holding registers.
