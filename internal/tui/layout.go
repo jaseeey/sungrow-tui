@@ -58,6 +58,10 @@ func (l layout) isRoomy() bool {
 	return l.boxHeight >= roomyHeight
 }
 
+func (l layout) hasIcons() bool {
+	return l.isRoomy() && l.boxWidth >= iconMinBoxWidth
+}
+
 // spareRows is how many rows a box has above and below what a roomy one needs.
 func (l layout) spareRows() int {
 	return (l.boxHeight - roomyHeight) / 2

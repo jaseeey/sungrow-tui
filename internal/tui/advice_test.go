@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
 	sg "sungrow-manager/internal/sungrow"
 )
@@ -38,6 +39,7 @@ func TestSpareSolar(t *testing.T) {
 		{"battery exporting", flowMetrics(2000, 1000, 4000, 3000), "1.0 kW spare", "1.0 kW spare (50%)"},
 		{"charging from the grid", flowMetrics(1000, 2000, -5000, -4000), "none spare", "none spare"},
 		{"night", flowMetrics(0, 1000, 0, 1000), "idle", "idle"},
+		{"dawn", flowMetrics(60, 20, 40, 0), "none spare", "none spare"},
 	} {
 		m := showing(tc.metrics)
 		if a := m.adviceFor(solar, m.nodes()[solar]); a.text != tc.text || a.short != tc.compact {
@@ -73,6 +75,9 @@ func TestImportWarning(t *testing.T) {
 		{"charging from the grid", steady(now, time.Minute, charging), false},
 		{"one failed read", append(append(steady(now, 20*time.Second, importing), missed(now.Add(22*time.Second))), steady(now.Add(24*time.Second), 20*time.Second, importing)...), true},
 		{"before and after a sleep", append(steady(now, 10*time.Second, importing), steady(now.Add(time.Hour), 10*time.Second, importing)...), false},
+		{"after a long outage", append(append(history{{now, importing, 50}}, outage(now.Add(6*time.Second), 5*time.Minute)...),
+			sample{now.Add(306 * time.Second), importing, 50}), false},
+		{"one slow read", append(steady(now, 20*time.Second, importing), steady(now.Add(40*time.Second), 4*time.Second, importing)...), true},
 		{"nothing yet", nil, false},
 	} {
 		m := showing(flowMetrics(0, 1000, -1000, 0))
@@ -81,6 +86,14 @@ func TestImportWarning(t *testing.T) {
 			t.Errorf("%s: warning = %v", tc.name, got)
 		}
 	}
+}
+
+func outage(from time.Time, length time.Duration) history {
+	var h history
+	for at := from; at.Before(from.Add(length)); at = at.Add(6 * time.Second) {
+		h = append(h, missed(at))
+	}
+	return h
 }
 
 func TestBatteryOutlook(t *testing.T) {
@@ -199,5 +212,46 @@ func TestListShowsAdvice(t *testing.T) {
 	next, _ := showing(flowMetrics(8000, 2000, 1000, -5000)).Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	if view := next.View(); !strings.Contains(view, "6.0 kW spare (75%)") {
 		t.Errorf("no spare solar in the list:\n%s", view)
+	}
+}
+
+func TestBatteryOutlookForgetsCommands(t *testing.T) {
+	m := controlling(&fakeController{})
+	m.battery.status.Session = &control.Session{}
+	next, _ := m.Update(metricsMsg{m: flowMetrics(0, 500, 4500, 5000)})
+	m = next.(model)
+	m.battery.status.Session = nil
+	if got := m.recentDischarge(time.Now()); got != 0 {
+		t.Errorf("average = %v W straight after a command", got)
+	}
+	time.Sleep(time.Millisecond)
+	next, _ = m.Update(metricsMsg{m: flowMetrics(0, 500, 0, 500)})
+	if got := next.(model).recentDischarge(time.Now()); got != 500 {
+		t.Errorf("average = %v W, want only what followed the command", got)
+	}
+}
+
+func TestReadingsLeadToTheBatterySize(t *testing.T) {
+	if _, cmd := NewModel(&sg.Reader{}, config.Default()).Update(metricsMsg{m: flowMetrics(0, 0, 0, 0)}); cmd == nil {
+		t.Error("the battery's size is never read")
+	}
+}
+
+func TestDashboardSettingsAreUsed(t *testing.T) {
+	cfg := config.Default()
+	cfg.Dashboard = config.Dashboard{Morning: "05:45", ImportAlertW: 750}
+	if m := NewModel(nil, cfg); m.morning.Format("15:04") != "05:45" || m.importAlertW != 750 {
+		t.Errorf("morning %v, import alert %v", m.morning, m.importAlertW)
+	}
+}
+
+func TestBatteryFrameWarnsInTheEvening(t *testing.T) {
+	m := using(flowMetrics(0, 5000, 0, 5000), at(18, 0))
+	m.lastTook = math.MaxInt64 / 2 // keeps the fixed time live on any date
+	l := m.layout()
+	c := newCanvas(l.width, l.height)
+	m.drawNode(c, l, battery, m.nodes()[battery])
+	if corner := l.corner(battery); c[corner.y][corner.x].color != solarColor {
+		t.Errorf("frame is %q", c[corner.y][corner.x].color)
 	}
 }

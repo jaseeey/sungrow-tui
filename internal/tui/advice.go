@@ -31,7 +31,7 @@ func (m model) adviceFor(n node, v nodeView) advice {
 	case solar:
 		if watts, percent, isKnown := m.spareSolar(); isKnown {
 			a.text, a.short = "none spare", "none spare"
-			if watts >= idleWatts {
+			if watts > 0 {
 				a.text, a.color = formatPower(watts)+" spare", textColor
 				a.short = fmt.Sprintf("%s (%.0f%%)", a.text, percent)
 			}
@@ -56,33 +56,39 @@ func (m model) spareSolar() (watts, percent float64, isKnown bool) {
 	if !d.Valid["pv_power_w"] || !d.Valid["grid_power_w"] || hasBattery && !d.Valid["battery_power_w"] || d.PVPowerW < idleWatts {
 		return 0, 0, false
 	}
-	watts = min(max(-d.GridPowerW-d.BatteryPowerW, 0), d.PVPowerW)
+	watts = min(-d.GridPowerW-d.BatteryPowerW, d.PVPowerW)
+	if watts < idleWatts {
+		return 0, 0, true
+	}
 	return watts, watts / d.PVPowerW * 100, true
 }
 
 // isImportHigh reports whether the home has been drawing on the grid for a while. The battery only charges from the grid
 // when it was told to, so that does not count.
 func (m model) isImportHigh() bool {
+	maxGap := max(importAlertAfter, m.staleAfter())
+	var newest, later time.Time
 	for i := len(m.history) - 1; i >= 0; i-- {
 		s := m.history[i]
-		if i < len(m.history)-1 && m.history[i+1].at.Sub(s.at) > m.staleAfter() {
-			return false
-		}
-		if math.IsNaN(s.watts[grid]) && i < len(m.history)-1 {
+		if math.IsNaN(s.watts[grid]) {
 			continue // a failed read says nothing either way
 		}
-		if !(s.watts[grid] >= m.importAlertW) || s.watts[battery] <= -idleWatts {
+		if newest.IsZero() {
+			newest, later = s.at, s.at
+		}
+		if later.Sub(s.at) > maxGap || s.watts[grid] < m.importAlertW || s.watts[battery] <= -idleWatts {
 			return false
 		}
-		if m.history[len(m.history)-1].at.Sub(s.at) >= importAlertAfter {
+		if newest.Sub(s.at) >= importAlertAfter {
 			return true
 		}
+		later = s.at
 	}
 	return false
 }
 
-// batteryOutlook says how long the battery lasts at its recent rate. Running out before the morning is a warning from
-// midday on, as solar can still make up for it before then.
+// batteryOutlook says how long the battery lasts at its recent rate. Running out before the morning is a warning,
+// except between the morning and midday, as solar can still make up for it then.
 func (m model) batteryOutlook() (advice, bool) {
 	d, now := m.metrics, m.lastUpdate
 	watts := m.recentDischarge(now)
@@ -108,10 +114,11 @@ func (m model) batteryOutlook() (advice, bool) {
 	return a, true
 }
 
+// recentDischarge is the battery's average power lately, leaving out when it was following a command.
 func (m model) recentDischarge(now time.Time) float64 {
 	var total, count float64
 	for i := len(m.history) - 1; i >= 0 && now.Sub(m.history[i].at) <= outlookAverage; i-- {
-		if watts := m.history[i].watts[battery]; !math.IsNaN(watts) {
+		if watts := m.history[i].watts[battery]; !math.IsNaN(watts) && m.history[i].at.After(m.lastControlled) {
 			total += watts
 			count++
 		}

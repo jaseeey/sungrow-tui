@@ -45,6 +45,7 @@ type model struct {
 
 	batteryInfo      sg.Battery // zero until it has been read
 	batteryInfoTried time.Time
+	lastControlled   time.Time // when the battery was last seen following a command
 	morning          time.Time // only the time of day counts
 	importAlertW     float64
 

@@ -228,6 +228,16 @@ func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
 	}
 	c.box(corner, l.boxWidth, l.boxHeight, v.title, m.liveColor(color), frame)
 	_, spare, hasSpare := m.spareSolar()
+	if l.hasIcons() {
+		m.drawIcon(c, point{corner.x + 2, corner.y + 2 + l.spareRows()}, n, v, color)
+		if n == battery {
+			a.text += " · " + m.metrics.Text("battery_soc_percent", fmt.Sprintf("%.0f%%", m.metrics.BatterySOCPercent))
+		} else if n == solar && a.color != dimColor {
+			a.text += fmt.Sprintf(" · %.0f%%", spare)
+		}
+		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, a, color)
+		return
+	}
 	if l.isRoomy() {
 		if n == battery || n == solar && hasSpare {
 			// The number lines up with the other boxes, as does the text when there is room for both it and the bar.
@@ -257,21 +267,28 @@ func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
 	c.centered(corner.x, corner.y+2, l.boxWidth, a.short, m.liveColor(text))
 }
 
-// drawLarge fills a box with a large number and a line of text, each on the given row of the box.
+// drawLarge fills a box with a large number and a line of text, each on the given row of the box and beside any icon.
 func (m model) drawLarge(c canvas, l layout, corner point, numberRow, textRow int, number string, a advice, color lipgloss.Color) {
-	for i, row := range largeText(number) {
-		c.centered(corner.x, corner.y+numberRow+i, l.boxWidth, row, m.liveColor(color))
+	left, width := corner.x, l.boxWidth
+	if l.hasIcons() {
+		left, width = left+2+iconWidth, width-3-iconWidth
 	}
-	c.centered(corner.x, corner.y+textRow, l.boxWidth, a.text, m.liveColor(a.color))
+	for i, row := range largeText(number) {
+		c.centered(left, corner.y+numberRow+i, width, row, m.liveColor(color))
+	}
+	c.centered(left, corner.y+textRow, width, a.text, m.liveColor(a.color))
 }
 
 // drawCharge draws the battery level as a bar, in red when it is low.
 func (m model) drawCharge(c canvas, at point, width int) {
-	color := batteryColor
+	m.drawBar(c, at, width, m.metrics.BatterySOCPercent, m.metrics.Valid["battery_soc_percent"], m.levelColor())
+}
+
+func (m model) levelColor() lipgloss.Color {
 	if m.metrics.BatterySOCPercent <= lowBatteryPercent {
-		color = errorColor
+		return errorColor
 	}
-	m.drawBar(c, at, width, m.metrics.BatterySOCPercent, m.metrics.Valid["battery_soc_percent"], color)
+	return batteryColor
 }
 
 func (m model) drawBar(c canvas, at point, width int, percent float64, isKnown bool, color lipgloss.Color) {
@@ -292,6 +309,11 @@ func (m model) drawInverter(c canvas, l layout) {
 	power := m.metrics.Text("inverter_power_w", formatPower(m.metrics.InverterPowerW))
 	if width == l.boxWidth {
 		loss := "loss " + m.metrics.Text("inverter_loss_w", formatPower(m.metrics.InverterLossW))
+		if l.hasIcons() {
+			for y, row := range inverterIcon {
+				c.text(corner.x+2, corner.y+2+l.spareRows()+y, row, m.liveColor(textColor))
+			}
+		}
 		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, advice{text: loss, color: dimColor}, textColor)
 		return
 	}
@@ -433,7 +455,7 @@ func (m model) listView(width, height int, lines []labeled) string {
 	m.drawToolbar(c, message, color)
 	for i, line := range lines {
 		c.text(left, top+i*spacing, line.label, dimColor)
-		c.text(left+valueColumn, top+i*spacing, line.value, textColor)
+		c.text(left+valueColumn, top+i*spacing, shortened(line.value, width-left-valueColumn), textColor)
 	}
 	problemTop := max(top+len(lines)*spacing, height-1-len(problems))
 	for i, problem := range problems {

@@ -250,6 +250,11 @@ func TestDiagramFillsAnyWindow(t *testing.T) {
 				if l.graphHeight > 0 {
 					want++
 				}
+				for _, icon := range append(nodeIcons[:], inverterIcon) {
+					if l.hasIcons() && (&icon[0] != &inverterIcon[0] || 2*l.hubReach.x+1 == l.boxWidth) {
+						want += strings.Count(strings.Join(icon, ""), corner)
+					}
+				}
 				if strings.Count(view, corner) != want {
 					t.Fatalf("%dx%d: boxes overlap:\n%s", width, height, view)
 				}
@@ -293,7 +298,7 @@ func TestRoomyBoxesHaveSpaceAboveTheBottom(t *testing.T) {
 		rows := strings.Split(m.View(), "\n")
 		isBlank := func(n node, row int) bool {
 			corner := l.corner(n)
-			inside := []rune(rows[corner.y+row])[corner.x+1 : corner.x+l.boxWidth-1]
+			inside := []rune(rows[corner.y+row])[corner.x+2+iconWidth : corner.x+l.boxWidth-1]
 			return strings.TrimSpace(string(inside)) == ""
 		}
 		for n, v := range m.nodes() {

@@ -70,6 +70,9 @@ func (m model) record() model {
 			s.percent = m.metrics.BatterySOCPercent
 		}
 	}
+	if m.isBatteryControlled() {
+		m.lastControlled = s.at
+	}
 	m.history = m.history.add(s, m.staleAfter(), m.graphWindow())
 	return m
 }
