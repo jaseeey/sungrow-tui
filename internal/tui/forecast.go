@@ -158,6 +158,8 @@ func (m model) forecastMessage(now time.Time) (message string, isWarning bool) {
 		return "Getting the forecast…", false
 	case !f.outlook.HasSolar:
 		return "Learning what your panels make", false
+	case f.outlook.UseOn(day) == 0 && !m.hasDaemon:
+		return "Open after 8 pm to learn usage", false
 	case f.outlook.UseOn(day) == 0:
 		return "Learning what your home uses", false
 	case day.SolarKWh >= f.outlook.UseOn(day):
@@ -230,6 +232,9 @@ func (m model) forecastLines() []labeled {
 	}
 	if f.err != nil {
 		lines = append(lines, labeled{"Forecast error", firstLine(f.err)})
+	}
+	if !m.hasDaemon {
+		lines = append(lines, labeled{"Better estimates", "run a daemon, see 'sungrowctl setup'"})
 	}
 	return lines
 }

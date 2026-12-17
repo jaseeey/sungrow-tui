@@ -68,9 +68,10 @@ type model struct {
 	isPaused    bool
 	showDetails bool
 
-	battery  batteryControl
-	forecast solarForecast
-	recorded recordings
+	battery   batteryControl
+	forecast  solarForecast
+	recorded  recordings
+	hasDaemon bool // one is set up, even when this dashboard goes around it
 }
 
 func NewModel(source Source, cfg config.Config) model {
@@ -86,8 +87,9 @@ func NewModel(source Source, cfg config.Config) model {
 		isMorningFixed: cfg.Dashboard.Morning != "",
 		importAlertW:   float64(cfg.Dashboard.ImportAlertW),
 
-		forecast: solarForecast{service: source.Forecast},
-		recorded: recordings{source: source.History},
+		forecast:  solarForecast{service: source.Forecast},
+		recorded:  recordings{source: source.History},
+		hasDaemon: cfg.Daemon.Address != "",
 	}
 }
 

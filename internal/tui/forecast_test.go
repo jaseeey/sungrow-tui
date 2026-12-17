@@ -193,3 +193,22 @@ func TestForecastShowsTheWeatherNow(t *testing.T) {
 		t.Errorf("old weather still shows as %q", weather)
 	}
 }
+
+func TestDaemonIsSuggestedUntilThereIsOne(t *testing.T) {
+	m := forecasting(forecast.Day{}, forecast.Day{}, 0)
+	next, _ := press(m, "d").Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	message, _ := m.forecastMessage(time.Now())
+	if view := next.View(); message != "Open after 8 pm to learn usage" || !strings.Contains(view, "run a daemon, see 'sungrowctl setup'") {
+		t.Errorf("without a daemon: %q\n%s", message, view)
+	}
+	m.hasDaemon = true
+	message, _ = m.forecastMessage(time.Now())
+	if view := press(m, "d").View(); message != "Learning what your home uses" || strings.Contains(view, "run a daemon") {
+		t.Errorf("with a daemon: %q\n%s", message, view)
+	}
+	cfg := config.Default()
+	cfg.Daemon.Address = "server"
+	if NewModel(Source{}, config.Default()).hasDaemon || !NewModel(Source{}, cfg).hasDaemon {
+		t.Error("the setting is not followed")
+	}
+}
