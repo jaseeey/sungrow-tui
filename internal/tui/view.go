@@ -76,8 +76,9 @@ func (m model) flowView() string {
 	l := m.layout()
 	c := newCanvas(l.width, l.height)
 	m.drawHeader(c)
-	for n, v := range m.nodes() {
-		m.drawLine(c, l, node(n), v)
+	nodes := m.nodes()
+	for n, v := range nodes {
+		m.drawLine(c, l, node(n), nodes)
 		m.drawNode(c, l, node(n), v)
 	}
 	m.drawInverter(c, l)
@@ -125,22 +126,31 @@ func (m model) staleAfter() time.Duration {
 	return m.interval + m.lastTook + 2*m.timeout
 }
 
-func (m model) drawLine(c canvas, l layout, n node, v nodeView) {
-	gap := dotGap(n)
-	phase := int(m.phase[n])
-	if v.flow > 0 {
-		phase = -phase
-	}
-	line, color := "─", dimColor
+// drawLine draws a node's line to the inverter. Each arrow, and the stretch of line behind it, has the color of the
+// source it stands for.
+func (m model) drawLine(c canvas, l layout, n node, nodes [nodeCount]nodeView) {
+	v, gap := nodes[n], arrowGap(n)
+	line := "─"
 	if isVertical(n) {
 		line = "│"
 	}
-	if m.isFlowing(v) {
-		color = v.color
+	isInward := v.flow > 0
+	pattern := arrowPattern([nodeCount]float64{}, n)
+	if !isInward {
+		pattern = arrowPattern(sourcesOf(n, nodes), n)
 	}
 	for i, p := range l.linePath(n) {
-		if m.isFlowing(v) && (i+phase+phaseCycle)%gap == 0 {
-			c.text(p.x, p.y, "●", color)
+		if !m.isFlowing(v) {
+			c.text(p.x, p.y, line, dimColor)
+			continue
+		}
+		position := i + int(m.phase[n])
+		if isInward {
+			position = i - int(m.phase[n]) + phaseCycle
+		}
+		color := nodes[pattern[position/gap%patternLength]].color
+		if position%gap == 0 {
+			c.text(p.x, p.y, arrow(n, isInward), color)
 		} else {
 			c.text(p.x, p.y, line, color)
 		}
@@ -151,8 +161,21 @@ func (m model) isFlowing(v nodeView) bool {
 	return m.isLive() && math.Abs(v.flow) >= idleWatts
 }
 
-// dotGap is the distance between dots. Character cells are about twice as tall as they are wide.
-func dotGap(n node) int {
+// arrow points towards the inverter or away from it.
+func arrow(n node, isInward bool) string {
+	switch {
+	case isVertical(n) && (n == solar) == isInward:
+		return "▼"
+	case isVertical(n):
+		return "▲"
+	case (n == battery) == isInward:
+		return "▶"
+	}
+	return "◀"
+}
+
+// arrowGap is the distance between arrows. Character cells are about twice as tall as they are wide.
+func arrowGap(n node) int {
 	if isVertical(n) {
 		return 3
 	}

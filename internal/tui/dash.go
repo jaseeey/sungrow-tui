@@ -12,7 +12,7 @@ import (
 
 const (
 	frameInterval = 100 * time.Millisecond
-	phaseCycle    = 6 // a multiple of every dotGap, so wrapping the phase does not make the dots jump
+	phaseCycle    = 6 * patternLength // whole patterns of every arrowGap, so wrapping the phase does not make the arrows jump
 )
 
 type tickMsg time.Time
@@ -42,7 +42,7 @@ type model struct {
 	quitting   bool
 	history    history
 
-	phase       [nodeCount]float64 // how far the dots on each line have moved, in cells
+	phase       [nodeCount]float64 // how far the arrows on each line have moved, in cells
 	isPaused    bool
 	showDetails bool
 }
@@ -104,7 +104,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		next, fetch := m.startFetch()
 		return next, tea.Batch(fetch, m.tickCmd())
 	case frameMsg:
-		return m.advanceDots(), frameCmd()
+		return m.advanceArrows(), frameCmd()
 	case metricsMsg:
 		m.fetching = false
 		if msg.err != nil {
@@ -128,8 +128,8 @@ func (m model) startFetch() (model, tea.Cmd) {
 	return m, m.fetchCmd()
 }
 
-// advanceDots moves the dots on every line that carries power, faster for more power.
-func (m model) advanceDots() model {
+// advanceArrows moves the arrows on every line that carries power, faster for more power.
+func (m model) advanceArrows() model {
 	if m.isPaused {
 		return m
 	}

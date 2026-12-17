@@ -32,20 +32,20 @@ func press(m model, key string) model {
 	return next.(model)
 }
 
-// dots returns the positions along a line, counted from its outer end, that hold a dot.
-func dots(m model, n node) []int {
+// arrows returns the positions along a line, counted from its outer end, that hold an arrow.
+func arrows(m model, n node) []int {
 	rows := strings.Split(m.View(), "\n")
 	var found []int
 	for i, p := range m.layout().linePath(n) {
 		row := []rune(rows[p.y])
-		if p.x < len(row) && row[p.x] == '●' {
+		if p.x < len(row) && strings.ContainsRune("▶◀▲▼", row[p.x]) {
 			found = append(found, i)
 		}
 	}
 	return found
 }
 
-func TestDotsMoveWithThePower(t *testing.T) {
+func TestArrowsMoveWithThePower(t *testing.T) {
 	inward, outward, still := 1, -1, 0
 	for _, tc := range []struct {
 		name    string
@@ -55,29 +55,51 @@ func TestDotsMoveWithThePower(t *testing.T) {
 		{"charging and exporting", flowMetrics(8000, 2000, 1000, -5000), [nodeCount]int{inward, outward, outward, outward}},
 		{"night on battery", flowMetrics(0, 1500, 0, 1500), [nodeCount]int{still, inward, still, outward}},
 		{"night on grid", flowMetrics(0, 1500, -1500, 0), [nodeCount]int{still, still, inward, outward}},
+		{"battery to grid", flowMetrics(0, 1000, 4000, 5000), [nodeCount]int{still, inward, outward, outward}},
+		{"grid to battery", flowMetrics(0, 1000, -5000, -4000), [nodeCount]int{still, outward, inward, outward}},
 		{"meter noise", flowMetrics(10, 20, -20, 30), [nodeCount]int{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for n := range nodeCount {
 				m := showing(tc.metrics)
-				before := dots(m, n)
+				before := arrows(m, n)
 				m.phase[n] = 1
-				after := dots(m, n)
+				after := arrows(m, n)
 				if tc.want[n] == still {
 					if len(before)+len(after) != 0 {
 						t.Errorf("node %d should be still, got %v then %v", n, before, after)
 					}
 					continue
 				}
-				gap := dotGap(n)
+				gap := arrowGap(n)
 				if len(before) == 0 || len(after) == 0 {
-					t.Fatalf("node %d has no dots", n)
+					t.Fatalf("node %d has no arrows", n)
 				}
 				if moved := (after[0] - before[0] + gap) % gap; moved != (tc.want[n]+gap)%gap {
 					t.Errorf("node %d moved %d of %d, want %d", n, moved, gap, tc.want[n])
 				}
 			}
 		})
+	}
+}
+
+func TestArrowsPointWithThePower(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		metrics sg.Metrics
+		want    map[node]rune
+	}{
+		{"battery to grid", flowMetrics(0, 1000, 4000, 5000), map[node]rune{battery: '▶', grid: '▶', home: '▼'}},
+		{"solar and grid to battery", flowMetrics(2000, 1000, -3000, -4000), map[node]rune{solar: '▼', battery: '◀', grid: '◀'}},
+	} {
+		m := showing(tc.metrics)
+		rows := strings.Split(m.View(), "\n")
+		for n, want := range tc.want {
+			p := m.layout().linePath(n)[arrows(m, n)[0]]
+			if got := []rune(rows[p.y])[p.x]; got != want {
+				t.Errorf("%s: node %d shows %q, want %q", tc.name, n, got, want)
+			}
+		}
 	}
 }
 
@@ -93,18 +115,18 @@ func TestMorePowerMovesFaster(t *testing.T) {
 	}
 }
 
-func TestPauseStopsTheDots(t *testing.T) {
+func TestPauseStopsTheArrows(t *testing.T) {
 	m := press(showing(flowMetrics(8000, 2000, 1000, -5000)), "a")
 	next, cmd := m.Update(frameMsg{})
 	if next.(model).phase != m.phase {
-		t.Error("dots moved while paused")
+		t.Error("arrows moved while paused")
 	}
 	if cmd == nil {
 		t.Error("frames must keep coming so that the animation can resume")
 	}
 	next, _ = press(m, "a").Update(frameMsg{})
 	if next.(model).phase == m.phase {
-		t.Error("dots did not resume")
+		t.Error("arrows did not resume")
 	}
 }
 
@@ -133,7 +155,7 @@ func TestMissingReadingsAreNotShownAsZero(t *testing.T) {
 	for _, m := range []model{next.(model), press(next.(model), "d"), showing(sg.Metrics{})} {
 		view := m.View()
 		if strings.Contains(view, "0 W") || strings.Contains(view, "0.0") || strings.Contains(view, "0%") ||
-			strings.Contains(view, "idle") || strings.Contains(view, "●─") {
+			strings.Contains(view, "idle") || strings.Contains(view, "▶─") {
 			t.Errorf("view:\n%s", view)
 		}
 	}
@@ -153,7 +175,7 @@ func TestFailedReadFreezesLastMetrics(t *testing.T) {
 		t.Errorf("missing %q in:\n%s", want, got.View())
 	}
 	if moved, _ := got.Update(frameMsg{}); moved.(model).phase != got.phase {
-		t.Error("dots moved while offline")
+		t.Error("arrows moved while offline")
 	}
 }
 
@@ -329,8 +351,8 @@ func TestLinesAreColoredOnlyWhenPowerFlows(t *testing.T) {
 	l := m.layout()
 	c := newCanvas(l.width, l.height)
 	for n, v := range m.nodes() {
-		m.drawLine(c, l, node(n), v)
-		want := v.color
+		m.drawLine(c, l, node(n), m.nodes())
+		want := solarColor // the only source
 		if node(n) == battery {
 			want = dimColor
 		}
@@ -366,16 +388,16 @@ func TestDiagramGrowsWithTheWindow(t *testing.T) {
 
 func TestPhaseWrapsWithoutAJump(t *testing.T) {
 	for n := range nodeCount {
-		if phaseCycle%dotGap(n) != 0 {
-			t.Errorf("phase cycle %d does not fit a gap of %d", phaseCycle, dotGap(n))
+		if phaseCycle%(patternLength*arrowGap(n)) != 0 {
+			t.Errorf("phase cycle %d does not fit a pattern of %d arrows %d apart", phaseCycle, patternLength, arrowGap(n))
 		}
 	}
 }
 
 func TestIdleThreshold(t *testing.T) {
 	m := showing(flowMetrics(49, 50, 0, 0))
-	if len(dots(m, solar)) != 0 || len(dots(m, home)) == 0 {
-		t.Errorf("49 W dots %v, 50 W dots %v", dots(m, solar), dots(m, home))
+	if len(arrows(m, solar)) != 0 || len(arrows(m, home)) == 0 {
+		t.Errorf("49 W arrows %v, 50 W arrows %v", arrows(m, solar), arrows(m, home))
 	}
 }
 

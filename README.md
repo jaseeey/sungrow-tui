@@ -32,6 +32,9 @@ In the dashboard, `a` pauses the animation, `d` switches between the flow and th
 show a list instead. Windows of 31 rows or more also show a rolling graph of the last 10 minutes,
 or of the last 60 readings when the interval is longer than 10 seconds. It is not saved when you quit.
 
+Each arrow has the colour of the source it stands for. The inverter only reports totals, so this is an estimate: solar
+serves the home first, then the battery, then the grid, and the battery serves the home before the grid.
+
 Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power is
 the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
 larger windows. It is worked out as solar plus battery power minus the inverter's output.
