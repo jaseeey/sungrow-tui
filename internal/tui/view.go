@@ -13,11 +13,14 @@ import (
 // The smallest terminal the diagram fits in, and the widest battery text, which every box has room for.
 const (
 	flowMinWidth  = 77
-	flowMinHeight = 22
+	flowMinHeight = 23
 	boxTextWidth  = 19
 )
 
-const idleWatts = 50 // meter noise below this is not worth animating
+const (
+	idleWatts         = 50 // meter noise below this is not worth animating
+	lowBatteryPercent = 20
+)
 
 type node int
 
@@ -77,10 +80,10 @@ func (m model) flowView() string {
 		m.drawLine(c, l, node(n), v)
 		m.drawNode(c, l, node(n), v)
 	}
-	c.text(l.hub.x, l.hub.y, "┼", dimColor)
+	m.drawInverter(c, l)
 	m.drawToday(c, l)
 	if l.graphHeight > 0 {
-		drawGraph(c, l.totalsTop()+3, l.graphHeight-1, m.history, m.graphWindow(), m.nodes())
+		drawGraph(c, l.totalsTop()+totalsHeight+1, l.graphHeight-1, m.history, m.graphWindow(), m.nodes())
 	}
 	if problems := m.problems(); len(problems) > 0 {
 		c.text(0, l.height-2, problems[0], errorColor)
@@ -128,14 +131,18 @@ func (m model) drawLine(c canvas, l layout, n node, v nodeView) {
 	if v.flow > 0 {
 		phase = -phase
 	}
+	line, color := "─", dimColor
+	if isVertical(n) {
+		line = "│"
+	}
+	if m.isFlowing(v) {
+		color = v.color
+	}
 	for i, p := range l.linePath(n) {
-		switch {
-		case m.isFlowing(v) && (i+phase+phaseCycle)%gap == 0:
-			c.text(p.x, p.y, "●", v.color)
-		case isVertical(n):
-			c.text(p.x, p.y, "│", dimColor)
-		default:
-			c.text(p.x, p.y, "─", dimColor)
+		if m.isFlowing(v) && (i+phase+phaseCycle)%gap == 0 {
+			c.text(p.x, p.y, "●", color)
+		} else {
+			c.text(p.x, p.y, line, color)
 		}
 	}
 }
@@ -157,22 +164,71 @@ func isVertical(n node) bool {
 }
 
 func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
-	border, text := v.color, textColor
-	if !m.isLive() {
-		border, text = dimColor, dimColor
+	corner := l.corner(n)
+	c.box(corner, l.boxWidth, l.boxHeight, v.title, m.liveColor(v.color))
+	power, state := m.powerText(v), m.stateText(v)
+	if l.isRoomy() {
+		if n == battery {
+			spare := l.spareRows()
+			m.drawLarge(c, l, corner, 2, 5+spare, power, state, v.color)
+			m.drawCharge(c, corner.x+3, corner.y+6+2*spare, l.boxWidth-6)
+			return
+		}
+		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, state, v.color)
+		return
 	}
-	x, y := l.corner(n).x, l.corner(n).y
-	c.text(x, y, "╭─ "+v.title+" "+strings.Repeat("─", l.boxWidth-5-len(v.title))+"╮", border)
-	for row := 1; row < l.boxHeight-1; row++ {
-		c.text(x, y+row, "│"+strings.Repeat(" ", l.boxWidth-2)+"│", border)
-	}
-	c.text(x, y+l.boxHeight-1, "╰"+strings.Repeat("─", l.boxWidth-2)+"╯", border)
-	first, second := m.powerText(v), m.stateText(v)
 	if n == battery {
-		first, second = m.chargeText(l.boxWidth-2*l.padding()-len("100% ")), strings.TrimSpace(first+" "+second)
+		m.drawCharge(c, corner.x+2, corner.y+1, l.boxWidth-4)
+		c.centered(corner.x, corner.y+2, l.boxWidth, strings.TrimSpace(power+" "+state), m.liveColor(textColor))
+		return
 	}
-	c.text(x+l.padding(), y+l.boxHeight/2-1, first, text)
-	c.text(x+l.padding(), y+l.boxHeight/2, second, text)
+	c.centered(corner.x, corner.y+1, l.boxWidth, power, m.liveColor(textColor))
+	c.centered(corner.x, corner.y+2, l.boxWidth, state, m.liveColor(textColor))
+}
+
+// drawLarge fills a box with a large number and a line of text, each on the given row of the box.
+func (m model) drawLarge(c canvas, l layout, corner point, numberRow, textRow int, number, text string, color lipgloss.Color) {
+	for i, row := range largeText(number) {
+		c.centered(corner.x, corner.y+numberRow+i, l.boxWidth, row, m.liveColor(color))
+	}
+	c.centered(corner.x, corner.y+textRow, l.boxWidth, text, m.liveColor(textColor))
+}
+
+// drawCharge draws the battery level as a bar, in red when it is low.
+func (m model) drawCharge(c canvas, x, y, width int) {
+	filled, empty, percent := m.chargeBar(width)
+	color := batteryColor
+	if m.metrics.BatterySOCPercent <= lowBatteryPercent {
+		color = errorColor
+	}
+	c.text(x, y, filled, m.liveColor(color))
+	c.text(x+utf8.RuneCountInString(filled), y, empty, dimColor)
+	c.text(x+width-utf8.RuneCountInString(percent), y, percent, m.liveColor(textColor))
+}
+
+func (m model) drawInverter(c canvas, l layout) {
+	if !l.isRoomy() {
+		c.text(l.hub.x, l.hub.y, "┼", dimColor)
+		return
+	}
+	corner := point{l.hub.x - l.hubReach.x, l.hub.y - l.hubReach.y}
+	width := 2*l.hubReach.x + 1
+	c.box(corner, width, 2*l.hubReach.y+1, "Inverter", m.liveColor(textColor))
+	power := m.metrics.Text("inverter_power_w", formatPower(m.metrics.InverterPowerW))
+	if width == l.boxWidth {
+		loss := "loss " + m.metrics.Text("inverter_loss_w", formatPower(m.metrics.InverterLossW))
+		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, loss, textColor)
+		return
+	}
+	c.centered(corner.x, l.hub.y, width, power, m.liveColor(textColor))
+}
+
+// liveColor dims everything that shows a reading which is no longer current.
+func (m model) liveColor(color lipgloss.Color) lipgloss.Color {
+	if !m.isLive() {
+		return dimColor
+	}
+	return color
 }
 
 func (m model) powerText(v nodeView) string {
@@ -191,11 +247,16 @@ func (m model) stateText(v nodeView) string {
 	return v.out
 }
 
-func (m model) chargeText(barWidth int) string {
+// chargeBar splits the battery level into the parts of a bar that together fill the width.
+func (m model) chargeBar(width int) (filled, empty, percent string) {
+	if !m.metrics.Valid["battery_soc_percent"] {
+		return "", "", "—"
+	}
 	soc := min(max(m.metrics.BatterySOCPercent, 0), 100)
-	filled := int(math.Round(soc / 100 * float64(barWidth)))
-	bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled)
-	return m.metrics.Text("battery_soc_percent", fmt.Sprintf("%.0f%% %s", soc, bar))
+	percent = fmt.Sprintf("%4.0f%%", soc)
+	length := width - len(" 100%")
+	count := int(math.Round(soc / 100 * float64(length)))
+	return strings.Repeat("━", count), strings.Repeat("─", length-count), percent
 }
 
 func formatPower(watts float64) string {
@@ -206,18 +267,18 @@ func formatPower(watts float64) string {
 }
 
 func (m model) drawToday(c canvas, l layout) {
-	const labelWidth = 10
-	top, columnWidth := l.totalsTop(), (l.width-labelWidth)/6
-	color := textColor
-	if !m.isLive() {
-		color = dimColor
-	}
-	c.text(0, top, "Today", dimColor)
-	c.text(0, top+1, "kWh", dimColor)
-	for i, total := range m.todayTotals() {
-		x := labelWidth + i*columnWidth
-		c.text(x, top, total.label, dimColor)
-		c.text(x, top+1, total.value, color)
+	top, totals := l.totalsTop(), m.todayTotals()
+	colors := []lipgloss.Color{solarColor, homeColor, batteryColor, batteryColor, gridColor, gridColor}
+	c.box(point{0, top}, l.width, totalsHeight, "Today", dimColor)
+	for i, total := range totals {
+		left, right := i*(l.width-1)/len(totals), (i+1)*(l.width-1)/len(totals)
+		c.centered(left, top+1, right-left+1, total.label, dimColor)
+		c.centered(left, top+2, right-left+1, total.value, m.liveColor(colors[i]))
+		if i > 0 {
+			for y, r := range []string{"┬", "│", "│", "┴"} {
+				c.text(left, top+y, r, dimColor)
+			}
+		}
 	}
 }
 
@@ -226,7 +287,7 @@ type labeled struct{ label, value string }
 func (m model) todayTotals() []labeled {
 	d := m.metrics
 	energy := func(field string, kwh float64) string {
-		return d.Text(field, fmt.Sprintf("%.1f", kwh))
+		return d.Text(field, fmt.Sprintf("%.1f kWh", kwh))
 	}
 	return []labeled{
 		{"Solar", energy("pv_today_kwh", d.PVTodayKWh)},
@@ -288,7 +349,8 @@ func (m model) readingLines() []labeled {
 	for _, v := range m.nodes() {
 		lines = append(lines, labeled{v.title, strings.TrimSpace(m.powerText(v) + " " + m.stateText(v))})
 	}
-	return append(lines, labeled{"Battery level", m.chargeText(10)})
+	filled, empty, percent := m.chargeBar(20)
+	return append(lines, labeled{"Battery level", filled + empty + percent})
 }
 
 func (m model) detailLines() []labeled {

@@ -28,13 +28,13 @@ go build ./cmd/sungrowctl
 | `probe` | Raw register values, for example `probe --type input --start 5011 --count 8`. |
 
 In the dashboard, `a` pauses the animation, `d` switches between the flow and the string, battery and inverter details,
-`r` refreshes and `q` quits. The flow needs a terminal of at least 77×22 and grows with the window; smaller ones
-show a list instead. Windows of 30 rows or more also show a rolling graph of the last 10 minutes,
+`r` refreshes and `q` quits. The flow needs a terminal of at least 77×23 and grows with the window; smaller ones
+show a list instead. Windows of 31 rows or more also show a rolling graph of the last 10 minutes,
 or of the last 60 readings when the interval is longer than 10 seconds. It is not saved when you quit.
 
-Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses.
-Home power is the inverter's own reading and does not. The details view shows the loss separately, worked out as solar
-plus battery power minus the inverter's output.
+Today's home use is worked out from the solar, battery and grid counters, so it includes conversion losses. Home power is
+the inverter's own reading and does not. The loss is shown separately in the details view, and in the inverter box in
+larger windows. It is worked out as solar plus battery power minus the inverter's output.
 
 Grid power is positive when importing and battery power is positive when discharging. Values that could not be read show
 as `—`, or `null` in JSON.

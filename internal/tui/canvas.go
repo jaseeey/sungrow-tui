@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -45,6 +46,20 @@ func (c canvas) text(x, y int, s string, color lipgloss.Color) {
 		}
 		x++
 	}
+}
+
+func (c canvas) centered(x, y, width int, s string, color lipgloss.Color) {
+	c.text(x+(width-utf8.RuneCountInString(s))/2, y, s, color)
+}
+
+func (c canvas) box(corner point, width, height int, title string, color lipgloss.Color) {
+	x, y := corner.x, corner.y
+	c.text(x, y, "╭─ "+title+" "+strings.Repeat("─", width-5-len(title))+"╮", color)
+	for row := y + 1; row < y+height-1; row++ {
+		c.text(x, row, "│", color)
+		c.text(x+width-1, row, "│", color)
+	}
+	c.text(x, y+height-1, "╰"+strings.Repeat("─", width-2)+"╯", color)
 }
 
 // String joins the rows, styling each run of one color together.

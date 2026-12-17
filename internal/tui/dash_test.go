@@ -110,7 +110,7 @@ func TestPauseStopsTheDots(t *testing.T) {
 
 func TestViewShowsReadings(t *testing.T) {
 	view := showing(flowMetrics(8000, 2000, 850, -5000)).View()
-	for _, want := range []string{"live", "8.0 kW", "2.0 kW", "5.0 kW charging", "76% ████████████░░░░", "850 W", "exporting"} {
+	for _, want := range []string{"live", "8.0 kW", "2.0 kW", "5.0 kW charging", "━━━━━━━━━━━━────  76%", "850 W", "exporting"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q in:\n%s", want, view)
 		}
@@ -122,8 +122,8 @@ func TestViewShowsTodaysEnergy(t *testing.T) {
 	metrics.PVTodayKWh, metrics.Valid["pv_today_kwh"] = 41.2, true
 	m := showing(metrics)
 	rows := strings.Split(m.View(), "\n")
-	got := strings.Fields(rows[m.layout().totalsTop()+1])
-	if strings.Join(got, " ") != "kWh 41.2 — — — — —" {
+	got := strings.Fields(rows[m.layout().totalsTop()+2])
+	if strings.Join(got, " ") != "│ 41.2 kWh │ — │ — │ — │ — │ — │" {
 		t.Errorf("today's row = %v", got)
 	}
 }
@@ -194,9 +194,13 @@ func TestOfflineDiagramIsDimmed(t *testing.T) {
 		c := newCanvas(l.width, l.height)
 		m.drawNode(c, l, solar, m.nodes()[solar])
 		m.drawToday(c, l)
-		for _, p := range []point{corner, {corner.x + l.padding(), corner.y + 1}, {10, l.totalsTop() + 1}} {
-			if got := c[p.y][p.x].color == dimColor; got != want {
-				t.Errorf("dimmed at %v = %v, want %v", p, got, want)
+		for _, row := range [][]cell{c[corner.y], c[corner.y+1], c[l.totalsTop()+2][1 : l.width-1]} {
+			isDimmed := true
+			for _, at := range row {
+				isDimmed = isDimmed && (at.r == ' ' || at.r == '│' || at.color == dimColor)
+			}
+			if isDimmed != want {
+				t.Errorf("dimmed = %v, want %v: %v", isDimmed, want, row)
 			}
 		}
 		m.lastErr = errors.New("inverter offline")
@@ -217,11 +221,15 @@ func TestDiagramFillsAnyWindow(t *testing.T) {
 				t.Fatalf("%dx%d: view is %dx%d", width, height, lipgloss.Width(view), len(rows))
 			}
 			for _, corner := range []string{"╭", "╮", "╰", "╯"} {
-				if strings.Count(view, corner) != 4 {
+				want := 5 // four nodes and today's totals
+				if l.isRoomy() {
+					want++ // the inverter
+				}
+				if strings.Count(view, corner) != want {
 					t.Fatalf("%dx%d: boxes overlap:\n%s", width, height, view)
 				}
 			}
-			for _, want := range []string{"12.3 kW discharging", "Exported", "q quit"} {
+			for _, want := range []string{"discharging", "Discharged", "Exported", "q quit"} {
 				if !strings.Contains(view, want) {
 					t.Fatalf("%dx%d: %q is cut off:\n%s", width, height, want, view)
 				}
@@ -232,7 +240,7 @@ func TestDiagramFillsAnyWindow(t *testing.T) {
 				if r := []rune(rows[outer.y+edge.y])[outer.x+edge.x]; !strings.ContainsRune("│─", r) {
 					t.Fatalf("%dx%d: line %d does not touch its box:\n%s", width, height, n, view)
 				}
-				if (point{inner.x - edge.x, inner.y - edge.y}) != l.hub {
+				if !l.isHub(point{inner.x - edge.x, inner.y - edge.y}) {
 					t.Fatalf("%dx%d: line %d does not reach the inverter:\n%s", width, height, n, view)
 				}
 			}
@@ -240,8 +248,102 @@ func TestDiagramFillsAnyWindow(t *testing.T) {
 	}
 }
 
+func TestRoomyWindowShowsLargeNumbers(t *testing.T) {
+	metrics := flowMetrics(12840, 6700, 5700, 0)
+	metrics.InverterPowerW, metrics.Valid["inverter_power_w"] = 12390, true
+	next, _ := showing(metrics).Update(tea.WindowSizeMsg{Width: 120, Height: 45})
+	view := next.View()
+	for _, want := range []string{"╺┓  ╺━┓ ┏━┓", " ┃  ┏━┛ ┣━┫", "╺┻╸ ┗━╸.┗━┛ kW", "─ Inverter ─", "12.4 kW"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q in:\n%s", want, view)
+		}
+	}
+}
+
+func TestRoomyBoxesHaveSpaceAboveTheBottom(t *testing.T) {
+	for _, height := range []int{45, 92} {
+		next, _ := showing(flowMetrics(12840, 6700, 5700, -400)).Update(tea.WindowSizeMsg{Width: 120, Height: height})
+		m := next.(model)
+		l := m.layout()
+		rows := strings.Split(m.View(), "\n")
+		isBlank := func(n node, row int) bool {
+			corner := l.corner(n)
+			inside := []rune(rows[corner.y+row])[corner.x+1 : corner.x+l.boxWidth-1]
+			return strings.TrimSpace(string(inside)) == ""
+		}
+		for n, v := range m.nodes() {
+			if !isBlank(node(n), l.boxHeight-2) {
+				t.Errorf("height %d: %s has text against its bottom border", height, v.title)
+			}
+		}
+		if height == 92 && !(isBlank(battery, 5) && !isBlank(battery, 6) && isBlank(battery, 7) && !isBlank(battery, 8)) {
+			t.Error("the battery's number, state and bar are not spaced out in a tall window")
+		}
+	}
+}
+
+func TestChargeBarColors(t *testing.T) {
+	for percent, want := range map[float64]lipgloss.Color{76: batteryColor, 21: batteryColor, 20: errorColor} {
+		metrics := flowMetrics(0, 0, 0, 0)
+		metrics.BatterySOCPercent = percent
+		c := newCanvas(30, 1)
+		showing(metrics).drawCharge(c, 0, 0, 30)
+		if c[0][0] != (cell{'━', want}) || c[0][24] != (cell{'─', dimColor}) {
+			t.Errorf("%v%% bar runs from %v to %v", percent, c[0][0], c[0][24])
+		}
+	}
+}
+
+func TestInverterBoxMatchesTheOthers(t *testing.T) {
+	metrics := flowMetrics(12840, 6700, 5700, 0)
+	metrics.InverterPowerW, metrics.Valid["inverter_power_w"] = 12390, true
+	metrics.InverterLossW, metrics.Valid["inverter_loss_w"] = 450, true
+	next, _ := showing(metrics).Update(tea.WindowSizeMsg{Width: 252, Height: 92})
+	l := next.(model).layout()
+	if 2*l.hubReach.x+1 != l.boxWidth || 2*l.hubReach.y+1 != l.boxHeight {
+		t.Errorf("inverter reaches %v from its middle, other boxes are %dx%d", l.hubReach, l.boxWidth, l.boxHeight)
+	}
+	if view := next.View(); !strings.Contains(view, "loss 450 W") {
+		t.Errorf("no loss in:\n%s", view)
+	}
+	for _, size := range []point{{84, 92}, {252, 45}} {
+		if small := layoutFor(size.x, size.y); small.hubReach.y != 1 {
+			t.Errorf("a %v window has no room for a full inverter box: %+v", size, small)
+		}
+	}
+}
+
+func TestLargeNumbersCoverEveryPower(t *testing.T) {
+	for _, text := range []string{"0 W", "999 W", "12.3 kW", "45.6 kW", "78.9 kW", "-12.3 kW", "—"} {
+		rows := largeText(text)
+		for _, row := range rows {
+			if lipgloss.Width(row) != lipgloss.Width(rows[0]) || lipgloss.Width(row) > boxTextWidth {
+				t.Errorf("%q has uneven or wide rows: %q", text, rows)
+			}
+		}
+	}
+}
+
+func TestLinesAreColoredOnlyWhenPowerFlows(t *testing.T) {
+	m := showing(flowMetrics(8000, 2000, 6000, 0))
+	l := m.layout()
+	c := newCanvas(l.width, l.height)
+	for n, v := range m.nodes() {
+		m.drawLine(c, l, node(n), v)
+		want := v.color
+		if node(n) == battery {
+			want = dimColor
+		}
+		for _, p := range l.linePath(node(n)) {
+			if got := c[p.y][p.x].color; got != want {
+				t.Errorf("%s line at %v has color %q, want %q", v.title, p, got, want)
+			}
+		}
+	}
+}
+
 func TestDiagramGrowsWithTheWindow(t *testing.T) {
-	small, large := layoutFor(80, 24), layoutFor(160, 48)
+	small, large := layoutFor(80, 24), layoutFor(252, 92)
 	if large.boxWidth <= small.boxWidth || large.boxHeight <= small.boxHeight ||
 		len(large.linePath(battery)) <= len(small.linePath(battery)) ||
 		len(large.linePath(solar)) <= len(small.linePath(solar)) {
@@ -267,7 +369,7 @@ func TestIdleThreshold(t *testing.T) {
 func TestOutOfRangeBatteryLevel(t *testing.T) {
 	metrics := flowMetrics(0, 0, 0, 0)
 	metrics.BatterySOCPercent = 6000
-	if view := showing(metrics).View(); !strings.Contains(view, "100% ████████████████ ") {
+	if view := showing(metrics).View(); !strings.Contains(view, "━━━━━━━━━━━━━━━━ 100%") {
 		t.Errorf("view:\n%s", view)
 	}
 }
@@ -304,7 +406,7 @@ func TestViewFitsTheTerminal(t *testing.T) {
 	metrics.Notes = []string{strings.Repeat("a long failure ", 20)}
 	cfg := config.Default()
 	cfg.Host = strings.Repeat("inverter.", 12)
-	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 77, Height: 22}, {Width: 77, Height: 21}, {Width: 76, Height: 22}, {Width: 50, Height: 12}} {
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 77, Height: 23}, {Width: 77, Height: 22}, {Width: 76, Height: 23}, {Width: 50, Height: 12}} {
 		for _, key := range []string{"", "d"} {
 			next, _ := NewModel(nil, cfg).Update(metricsMsg{m: metrics})
 			next, _ = next.Update(size)

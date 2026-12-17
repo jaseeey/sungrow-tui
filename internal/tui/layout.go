@@ -1,39 +1,64 @@
 package tui
 
-// layout places the diagram in the window. The lines take whatever the boxes leave.
+// layout places everything in the window. The lines take whatever the boxes leave.
 type layout struct {
 	width, height       int
 	boxWidth, boxHeight int
+	hub                 point // the middle of the inverter, where the lines meet
+	hubReach            point // how far the inverter's box extends from its middle; zero when it is only a crossing
 	graphHeight         int   // zero when the window is too short for the graph
-	hub                 point // the inverter, where the lines meet
 }
 
+const (
+	diagramTop    = 2 // below the header and a blank row
+	totalsHeight  = 4
+	reservedRows  = diagramTop + totalsHeight + 2 // the last two are for problems and keys
+	roomyRows     = 25                            // what the diagram needs for large numbers and an inverter box
+	compactHeight = 4
+	roomyHeight   = 9
+	fullHubRows   = 31 // what it needs for an inverter box as large as the others
+	fullHubWidth  = 3*(boxTextWidth+4) + 2*minLineLength
+	minLineLength = 8
+	tallRows      = 37 // what it needs to space out the contents of the boxes as well
+	tallHeight    = 11
+)
+
 func layoutFor(width, height int) layout {
-	const top, reserved = 2, 7 // rows above the diagram, and all rows it must leave for the header, totals and keys
-	l := layout{width: width, height: height, boxHeight: 4}
+	l := layout{width: width, height: height, boxHeight: compactHeight}
+	l.boxWidth = min(max(width*3/10, boxTextWidth+4), 36) | 1 // odd, so the line above and below is centered
 	if height >= graphMinWindowHeight {
 		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight)
+		if room := height - reservedRows - roomyRows; room >= graphMinHeight {
+			l.graphHeight = min(l.graphHeight, room)
+		}
 	}
-	rows := height - l.graphHeight - reserved
-	l.boxWidth = min(max(width*3/10, boxTextWidth+4), 48) | 1 // odd, so the line above and below is centered
-	switch {
-	case rows >= 31:
-		l.boxHeight = 8
-	case rows >= 21:
-		l.boxHeight = 6
+	rows := height - l.graphHeight - reservedRows
+	if rows >= roomyRows {
+		l.boxHeight, l.hubReach = roomyHeight, point{7, 1}
 	}
-	l.hub = point{width / 2, top + rows/2}
+	if rows >= tallRows {
+		l.boxHeight = tallHeight
+	}
+	if rows >= fullHubRows && width >= fullHubWidth {
+		l.boxWidth = min(l.boxWidth, (width-2*minLineLength)/3|1)
+		l.hubReach = point{l.boxWidth / 2, l.boxHeight / 2}
+	}
+	l.hub = point{width / 2, diagramTop + (rows-1)/2}
 	return l
 }
 
-// padding is the space between the edge of a box and its text.
-func (l layout) padding() int {
-	return min(l.boxHeight/2, (l.boxWidth-boxTextWidth)/2)
+func (l layout) isRoomy() bool {
+	return l.boxHeight >= roomyHeight
 }
 
-// totalsTop is the first of the two rows of today's totals. The graph follows them after a blank row.
+// spareRows is how many rows a box has above and below what a roomy one needs.
+func (l layout) spareRows() int {
+	return (l.boxHeight - roomyHeight) / 2
+}
+
+// totalsTop is the first row of today's totals. The graph follows them after a blank row.
 func (l layout) totalsTop() int {
-	return l.height - l.graphHeight - 4
+	return l.height - l.graphHeight - totalsHeight - 2
 }
 
 // corner is the top left of a node's box.
@@ -41,9 +66,9 @@ func (l layout) corner(n node) point {
 	sideY := l.hub.y - l.boxHeight/2
 	switch n {
 	case solar:
-		return point{l.hub.x - l.boxWidth/2, 2}
+		return point{l.hub.x - l.boxWidth/2, diagramTop}
 	case home:
-		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - 1 - l.boxHeight}
+		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - diagramTop + 1 - l.boxHeight}
 	case battery:
 		return point{0, sideY}
 	}
@@ -63,8 +88,12 @@ func (l layout) linePath(n node) []point {
 		start, step = point{corner.x - 1, l.hub.y}, point{-1, 0}
 	}
 	var path []point
-	for p := start; p != l.hub; p = (point{p.x + step.x, p.y + step.y}) {
+	for p := start; !l.isHub(p); p = (point{p.x + step.x, p.y + step.y}) {
 		path = append(path, p)
 	}
 	return path
+}
+
+func (l layout) isHub(p point) bool {
+	return max(p.x-l.hub.x, l.hub.x-p.x) <= l.hubReach.x && max(p.y-l.hub.y, l.hub.y-p.y) <= l.hubReach.y
 }
