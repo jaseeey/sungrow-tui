@@ -119,7 +119,7 @@ func (b batteryControl) isStartQueued() bool {
 
 func (m model) openPanel(action control.Action) (model, tea.Cmd) {
 	b := &m.battery
-	if b.activity == starting || b.activity == stopping || b.queued != nil || !b.isKnown || b.status.Session != nil || !b.status.Setting.IsSelfConsumption() {
+	if !b.canStart() {
 		return m, nil
 	}
 	b.err = nil
@@ -129,6 +129,11 @@ func (m model) openPanel(action control.Action) (model, tea.Cmd) {
 		limits, err := controller.Limits()
 		return limitsMsg{limits, err}
 	}
+}
+
+func (b batteryControl) canStart() bool {
+	isBusy := b.activity == starting || b.activity == stopping || b.queued != nil
+	return !isBusy && b.isKnown && b.status.Session == nil && b.status.Setting.IsSelfConsumption()
 }
 
 func (m model) panelKey(key string) (model, tea.Cmd) {
@@ -310,11 +315,11 @@ func (m model) controlText() (string, lipgloss.Color) {
 	case b.status.Session != nil:
 		s := b.status.Session
 		left := max(time.Until(s.EndsAt), 0).Round(time.Second)
-		return fmt.Sprintf("%s at %s   %s left   s stop", actionText(s.Action), formatPower(float64(s.PowerW)), left), batteryColor
+		return fmt.Sprintf("%s at %s   %s left", actionText(s.Action), formatPower(float64(s.PowerW)), left), batteryColor
 	case b.controller == nil || !b.isKnown:
 		return "", dimColor
 	case !setting.IsSelfConsumption():
-		return "Something else is controlling the battery" + settingText(setting) + "   s stop", solarColor
+		return "Something else is controlling the battery" + settingText(setting), solarColor
 	case b.status.Note != "":
 		return b.status.Note, solarColor
 	}

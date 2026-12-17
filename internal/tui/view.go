@@ -88,7 +88,7 @@ func (m model) flowView() string {
 	m.drawInverter(c, l)
 	m.drawToday(c, l)
 	if l.graphHeight > 0 {
-		drawGraph(c, l.totalsTop()+totalsHeight+1, l.graphHeight-1, m.history, m.graphWindow(), m.nodes())
+		m.drawHistory(c, l)
 	}
 	m.drawKeys(c)
 	m.drawPanel(c)
@@ -104,35 +104,37 @@ func (m model) layout() layout {
 func (m model) drawToolbar(c canvas, message string, color lipgloss.Color) {
 	width := len(c[0])
 	title := fmt.Sprintf("Sungrow %s (unit %d)", m.host, m.unitID)
-	status, statusColor := m.connectionText()
-	statusWidth := utf8.RuneCountInString(status)
+	status, detail, statusColor := m.connectionText()
+	statusWidth := utf8.RuneCountInString(status + detail)
 	if !hasToolbarBox(width, len(c)) {
 		c.text(0, 0, title, textColor)
 		c.text(width-statusWidth-2, 0, "  "+status, statusColor)
+		c.text(width-utf8.RuneCountInString(detail), 0, detail, dimColor)
 		c.text(0, 1, shortened(message, width), color)
 		return
 	}
 	title = shortened(title, width-6)
-	c.box(point{0, 0}, width, toolbarHeight, title, dimColor)
-	c.text(3, 0, title, textColor)
+	c.box(point{0, 0}, width, toolbarHeight, title, textColor)
 	c.text(2, 1, shortened(message, width-statusWidth-6), color)
 	c.text(width-statusWidth-2, 1, status, statusColor)
+	c.text(width-utf8.RuneCountInString(detail)-2, 1, detail, dimColor)
 }
 
 func hasToolbarBox(width, height int) bool {
 	return width >= 50 && height >= 15
 }
 
-func (m model) connectionText() (string, lipgloss.Color) {
+// connectionText is the state of the connection, with its color, and when the readings are from.
+func (m model) connectionText() (status, detail string, color lipgloss.Color) {
 	switch {
 	case m.isLive():
-		return "● live  " + m.lastUpdate.Format(time.TimeOnly), batteryColor
+		return "● live", "  " + m.lastUpdate.Format(time.TimeOnly), batteryColor
 	case !m.lastUpdate.IsZero():
-		return "○ offline  last reading " + m.lastUpdate.Format(time.TimeOnly), errorColor
+		return "○ offline", "  last reading " + m.lastUpdate.Format(time.TimeOnly), errorColor
 	case m.lastErr != nil:
-		return "○ offline  no reading yet", errorColor
+		return "○ offline", "  no reading yet", errorColor
 	}
-	return "connecting…", dimColor
+	return "connecting…", "", dimColor
 }
 
 // shortened cuts text that does not fit, marking the cut.
@@ -220,9 +222,10 @@ func (m model) drawNode(c canvas, l layout, n node, v nodeView) {
 	power, state := m.powerText(v), m.stateText(v)
 	if l.isRoomy() {
 		if n == battery {
-			spare := l.spareRows()
-			m.drawLarge(c, l, corner, 2, 5+spare, power, state, v.color)
-			m.drawCharge(c, corner.x+3, corner.y+6+2*spare, l.boxWidth-6)
+			// The number lines up with the other boxes, as does the text when there is room for both it and the bar.
+			textRow := 5 + 2*l.spareRows()
+			m.drawLarge(c, l, corner, 2+l.spareRows(), textRow, power, state, v.color)
+			m.drawCharge(c, corner.x+3, corner.y+textRow+1, l.boxWidth-6)
 			return
 		}
 		m.drawLarge(c, l, corner, 2+l.spareRows(), 6+l.spareRows(), power, state, v.color)
@@ -242,7 +245,7 @@ func (m model) drawLarge(c canvas, l layout, corner point, numberRow, textRow in
 	for i, row := range largeText(number) {
 		c.centered(corner.x, corner.y+numberRow+i, l.boxWidth, row, m.liveColor(color))
 	}
-	c.centered(corner.x, corner.y+textRow, l.boxWidth, text, m.liveColor(textColor))
+	c.centered(corner.x, corner.y+textRow, l.boxWidth, text, dimColor)
 }
 
 // drawCharge draws the battery level as a bar, in red when it is low.
@@ -320,15 +323,18 @@ func formatPower(watts float64) string {
 func (m model) drawToday(c canvas, l layout) {
 	top, totals := l.totalsTop(), m.todayTotals()
 	colors := []lipgloss.Color{solarColor, homeColor, batteryColor, batteryColor, gridColor, gridColor}
-	c.box(point{0, top}, l.width, totalsHeight, "Today", dimColor)
+	c.box(point{0, top}, l.width, l.totalsHeight, "Today", textColor)
+	labels, bottom := top+l.totalsHeight/2-1, top+l.totalsHeight-1
 	for i, total := range totals {
 		left, right := i*(l.width-1)/len(totals), (i+1)*(l.width-1)/len(totals)
-		c.centered(left, top+1, right-left+1, total.label, dimColor)
-		c.centered(left, top+2, right-left+1, total.value, m.liveColor(colors[i]))
+		c.centered(left, labels, right-left+1, total.label, dimColor)
+		c.centered(left, labels+1, right-left+1, total.value, m.liveColor(colors[i]))
 		if i > 0 {
-			for y, r := range []string{"┬", "│", "│", "┴"} {
-				c.text(left, top+y, r, dimColor)
+			c.text(left, top, "┬", dimColor)
+			for y := top + 1; y < bottom; y++ {
+				c.text(left, y, "│", dimColor)
 			}
+			c.text(left, bottom, "┴", dimColor)
 		}
 	}
 }
@@ -359,18 +365,33 @@ func (m model) problems() []string {
 }
 
 func (m model) drawKeys(c canvas) {
-	animation, details := "a pause", "d details"
-	if m.isPaused {
-		animation = "a animate"
+	var keys []labeled
+	if b := m.battery; b.controller != nil {
+		if b.canStart() || !b.isKnown {
+			keys = append(keys, labeled{"c", "charge"}, labeled{"x", "discharge"})
+		} else {
+			keys = append(keys, labeled{"s", "stop"})
+		}
 	}
 	if m.showDetails {
-		details = "d diagram"
+		keys = append(keys, labeled{"d", "diagram"})
+	} else {
+		keys = append(keys, labeled{"d", "details"})
 	}
-	keys := []string{details, animation, "r refresh", "q quit"}
-	if m.battery.controller != nil {
-		keys = append([]string{"c charge", "x discharge", "s stop"}, keys...)
+	if m.isPaused {
+		keys = append(keys, labeled{"a", "animate"})
+	} else {
+		keys = append(keys, labeled{"a", "pause"})
 	}
-	c.text(0, len(c)-1, strings.Join(keys, "   "), dimColor)
+	x, y := 0, len(c)-1
+	if hasToolbarBox(len(c[0]), len(c)) {
+		x = 2
+	}
+	for _, key := range append(keys, labeled{"r", "refresh"}, labeled{"q", "quit"}) {
+		c.text(x, y, key.label, textColor)
+		c.text(x+2, y, key.value, dimColor)
+		x += len(key.value) + 5
+	}
 }
 
 // listView draws labeled lines, centered and spaced out when there is room, with any problems in full above the keys.

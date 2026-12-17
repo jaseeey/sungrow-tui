@@ -144,7 +144,7 @@ func TestViewShowsTodaysEnergy(t *testing.T) {
 	metrics.PVTodayKWh, metrics.Valid["pv_today_kwh"] = 41.2, true
 	m := showing(metrics)
 	rows := strings.Split(m.View(), "\n")
-	got := strings.Fields(rows[m.layout().totalsTop()+2])
+	got := strings.Fields(rows[m.layout().totalsTop()+m.layout().totalsHeight/2])
 	if strings.Join(got, " ") != "│ 41.2 kWh │ — │ — │ — │ — │ — │" {
 		t.Errorf("today's row = %v", got)
 	}
@@ -216,7 +216,7 @@ func TestOfflineDiagramIsDimmed(t *testing.T) {
 		c := newCanvas(l.width, l.height)
 		m.drawNode(c, l, solar, m.nodes()[solar])
 		m.drawToday(c, l)
-		for _, row := range [][]cell{c[corner.y], c[corner.y+1], c[l.totalsTop()+2][1 : l.width-1]} {
+		for _, row := range [][]cell{c[corner.y], c[corner.y+1], c[l.totalsTop()+l.totalsHeight/2][1 : l.width-1]} {
 			isDimmed := true
 			for _, at := range row {
 				isDimmed = isDimmed && (at.r == ' ' || at.r == '│' || at.color == dimColor)
@@ -246,6 +246,9 @@ func TestDiagramFillsAnyWindow(t *testing.T) {
 				want := 6 // the toolbar, four nodes and today's totals
 				if l.isRoomy() {
 					want++ // the inverter
+				}
+				if l.graphHeight > 0 {
+					want++
 				}
 				if strings.Count(view, corner) != want {
 					t.Fatalf("%dx%d: boxes overlap:\n%s", width, height, view)
@@ -298,8 +301,10 @@ func TestRoomyBoxesHaveSpaceAboveTheBottom(t *testing.T) {
 				t.Errorf("height %d: %s has text against its bottom border", height, v.title)
 			}
 		}
-		if height == 92 && !(isBlank(battery, 5) && !isBlank(battery, 6) && isBlank(battery, 7) && !isBlank(battery, 8)) {
-			t.Error("the battery's number, state and bar are not spaced out in a tall window")
+		for _, n := range []node{battery, grid} {
+			if height == 92 && !(isBlank(n, 2) && !isBlank(n, 3) && isBlank(n, 6) && !isBlank(n, 7)) {
+				t.Errorf("box %d does not line up with the others in a tall window", n)
+			}
 		}
 	}
 }
@@ -485,5 +490,47 @@ func TestPollsDoNotOverlap(t *testing.T) {
 	}
 	if _, cmd := m.Update(refresh); cmd != nil {
 		t.Error("second refresh overlapped the first")
+	}
+}
+
+func TestTodayCellsArePaddedWhenThereIsRoom(t *testing.T) {
+	for height, want := range map[int]int{24: 4, paddedHeight - 1: 4, paddedHeight: 6, 92: 6} {
+		next, _ := showing(flowMetrics(12840, 6700, 5700, -400)).Update(tea.WindowSizeMsg{Width: 120, Height: height})
+		m := next.(model)
+		l := m.layout()
+		if l.totalsHeight != want {
+			t.Errorf("height %d: totals have %d rows, want %d", height, l.totalsHeight, want)
+		}
+		rows := strings.Split(m.View(), "\n")[l.totalsTop() : l.totalsTop()+l.totalsHeight]
+		for _, row := range []int{1, l.totalsHeight - 2} {
+			if isBlank := strings.Trim(rows[row], "│ ") == ""; isBlank != (want == 6) {
+				t.Errorf("height %d: row %d is %q", height, row, rows[row])
+			}
+		}
+	}
+}
+
+func TestFramesStayInTheBackground(t *testing.T) {
+	next, _ := showing(flowMetrics(8000, 2000, 1000, -5000)).Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	m := next.(model)
+	l := m.layout()
+	c := newCanvas(l.width, l.height)
+	m.drawNode(c, l, solar, m.nodes()[solar])
+	corner := l.corner(solar)
+	if frame, title := c[corner.y][corner.x], c[corner.y][corner.x+3]; frame.color != dimColor || title.color != solarColor {
+		t.Errorf("frame %v, title %v", frame, title)
+	}
+}
+
+func TestGraphIsBoxed(t *testing.T) {
+	for _, width := range []int{flowMinWidth, 120, 252} {
+		next, _ := showing(flowMetrics(8000, 2000, 1000, -5000)).Update(tea.WindowSizeMsg{Width: width, Height: graphMinWindowHeight})
+		m := next.(model).record()
+		l := m.layout()
+		rows := strings.Split(m.View(), "\n")
+		top, bottom := rows[l.totalsTop()+l.totalsHeight+1], rows[l.height-l.bottom-1]
+		if !strings.HasPrefix(top, "╭─ Last 10 minutes ─") || !strings.HasPrefix(bottom, "╰──") || !strings.HasSuffix(bottom, "╯") {
+			t.Errorf("width %d:\n%s\n%s", width, top, bottom)
+		}
 	}
 }

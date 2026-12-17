@@ -290,7 +290,7 @@ func TestToolbarShowsTheSessionBesideTheStatus(t *testing.T) {
 	if !strings.HasPrefix(rows[0], "╭─ Sungrow") || !strings.HasPrefix(rows[2], "╰") {
 		t.Errorf("no border:\n%s", strings.Join(rows[:3], "\n"))
 	}
-	for _, want := range []string{"│ Discharging at 1.0 kW", "s stop", "● live"} {
+	for _, want := range []string{"│ Discharging at 1.0 kW", "left", "● live"} {
 		if !strings.Contains(rows[1], want) {
 			t.Errorf("missing %q in %q", want, rows[1])
 		}
@@ -315,5 +315,16 @@ func TestAnyKeyDismissesTheNote(t *testing.T) {
 	}
 	if m, _ = keyed(m, "a"); strings.Contains(m.View(), "ended early") {
 		t.Error("the note is still shown")
+	}
+}
+
+func TestKeysOfferOnlyWhatWorks(t *testing.T) {
+	m := controlling(&fakeController{})
+	if view := m.View(); !strings.Contains(view, "c charge") || strings.Contains(view, "s stop") {
+		t.Errorf("idle:\n%s", view)
+	}
+	m.battery.status.Session = &control.Session{Action: control.Charge, PowerW: 1000, EndsAt: time.Now().Add(time.Hour)}
+	if view := m.View(); strings.Contains(view, "c charge") || !strings.Contains(view, "s stop") {
+		t.Errorf("charging:\n%s", view)
 	}
 }

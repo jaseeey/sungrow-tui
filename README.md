@@ -30,7 +30,7 @@ go build ./cmd/sungrowctl
 
 In the dashboard, `a` pauses the animation, `d` switches between the flow and the string, battery and inverter details,
 `r` refreshes and `q` quits. The flow needs a terminal of at least 77×23 and grows with the window; smaller ones
-show a list instead. Windows of 33 rows or more also show a rolling graph of the last 10 minutes,
+show a list instead. Windows of 35 rows or more also show a rolling graph of the last 10 minutes,
 or of the last 60 readings when the interval is longer than 10 seconds. It is not saved when you quit.
 
 Each arrow has the colour of the source it stands for. The inverter only reports totals, so this is an estimate: solar

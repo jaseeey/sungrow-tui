@@ -52,14 +52,25 @@ func (c canvas) centered(x, y, width int, s string, color lipgloss.Color) {
 	c.text(x+(width-utf8.RuneCountInString(s))/2, y, s, color)
 }
 
+// box draws a frame that stays in the background, so that color is left for the title and what is inside.
 func (c canvas) box(corner point, width, height int, title string, color lipgloss.Color) {
 	x, y := corner.x, corner.y
-	c.text(x, y, "╭─ "+title+" "+strings.Repeat("─", width-5-utf8.RuneCountInString(title))+"╮", color)
+	c.text(x, y, "╭─ "+strings.Repeat(" ", utf8.RuneCountInString(title))+" "+strings.Repeat("─", width-5-utf8.RuneCountInString(title))+"╮", dimColor)
+	c.text(x+3, y, title, color)
 	for row := y + 1; row < y+height-1; row++ {
-		c.text(x, row, "│", color)
-		c.text(x+width-1, row, "│", color)
+		c.text(x, row, "│", dimColor)
+		c.text(x+width-1, row, "│", dimColor)
 	}
-	c.text(x, y+height-1, "╰"+strings.Repeat("─", width-2)+"╯", color)
+	c.text(x, y+height-1, "╰"+strings.Repeat("─", width-2)+"╯", dimColor)
+}
+
+// inside is the part of the canvas within a box, less a column of padding on each side. Drawing on it draws on c.
+func (c canvas) inside(corner point, width, height int) canvas {
+	part := make(canvas, height-2)
+	for y := range part {
+		part[y] = c[corner.y+1+y][corner.x+2 : corner.x+width-2]
+	}
+	return part
 }
 
 // String joins the rows, styling each run of one color together.

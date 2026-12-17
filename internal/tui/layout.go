@@ -5,6 +5,7 @@ type layout struct {
 	width, height       int
 	top                 int // the first row of the diagram, below the toolbar
 	bottom              int // rows below the totals or graph, the last of them for the keys
+	totalsHeight        int
 	boxWidth, boxHeight int
 	hub                 point // the middle of the inverter, where the lines meet
 	hubReach            point // how far the inverter's box extends from its middle; zero when it is only a crossing
@@ -13,7 +14,8 @@ type layout struct {
 
 const (
 	toolbarHeight = 3
-	totalsHeight  = 4
+	// From this height, today's totals have a blank row above and below them.
+	paddedHeight  = toolbarHeight + 1 + 6 + 2 + roomyRows + graphMinHeight
 	roomyRows     = 25 // what the diagram needs for large numbers and an inverter box
 	compactHeight = 4
 	roomyHeight   = 9
@@ -25,16 +27,19 @@ const (
 )
 
 func layoutFor(width, height int) layout {
-	l := layout{width: width, height: height, top: toolbarHeight, bottom: 1, boxHeight: compactHeight}
+	l := layout{width: width, height: height, top: toolbarHeight, bottom: 1, totalsHeight: 4, boxHeight: compactHeight}
 	l.boxWidth = min(max(width*3/10, boxTextWidth+4), 36) | 1 // odd, so the line above and below is centered
 	if height >= graphMinWindowHeight {
 		l.top, l.bottom = l.top+1, l.bottom+1
+		if height >= paddedHeight {
+			l.totalsHeight = 6
+		}
 		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight-2)
-		if room := height - l.top - totalsHeight - l.bottom - roomyRows; room >= graphMinHeight {
+		if room := height - l.top - l.totalsHeight - l.bottom - roomyRows; room >= graphMinHeight {
 			l.graphHeight = min(l.graphHeight, room)
 		}
 	}
-	rows := height - l.graphHeight - l.top - totalsHeight - l.bottom
+	rows := height - l.graphHeight - l.top - l.totalsHeight - l.bottom
 	if rows >= roomyRows {
 		l.boxHeight, l.hubReach = roomyHeight, point{7, 1}
 	}
@@ -60,7 +65,7 @@ func (l layout) spareRows() int {
 
 // totalsTop is the first row of today's totals. The graph follows them after a blank row.
 func (l layout) totalsTop() int {
-	return l.height - l.graphHeight - totalsHeight - l.bottom
+	return l.height - l.graphHeight - l.totalsHeight - l.bottom
 }
 
 // corner is the top left of a node's box.

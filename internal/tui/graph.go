@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	graphMinHeight = 8 // the legend, four rows of plot, the times and a blank row above and below the legend
+	graphMinHeight = 10 // a blank row, then a box with the legend, a blank row, four rows of plot and the times
 	// The extra rows are blank ones below the toolbar and above the keys.
 	graphMinWindowHeight = flowMinHeight + graphMinHeight + 2
 	graphLabelWidth      = 7 // for power, on the left
@@ -79,6 +79,18 @@ func (m model) graphWindow() time.Duration {
 	return max(10*time.Minute, 60*m.interval)
 }
 
+// drawHistory draws the graph in a box.
+func (m model) drawHistory(c canvas, l layout) {
+	corner, height := point{0, l.totalsTop() + l.totalsHeight + 1}, l.graphHeight-1
+	title := fmt.Sprintf("Last %.0f minutes", m.graphWindow().Minutes())
+	c.box(corner, l.width, height, title, textColor)
+	top := 0
+	if height >= 14 {
+		top = 1 // a blank row above the legend, when the plot can spare it
+	}
+	drawGraph(c.inside(corner, l.width, height), top, height-2-top, m.history, m.graphWindow(), m.nodes())
+}
+
 // drawGraph draws a legend, the plot and its times in the given rows of the canvas.
 func drawGraph(c canvas, top, height int, h history, window time.Duration, nodes [nodeCount]nodeView) {
 	drawLegend(c, top, nodes)
@@ -110,7 +122,9 @@ func drawLegend(c canvas, y int, nodes [nodeCount]nodeView) {
 	c.text(x, y, "● ", textColor)
 	c.text(x+2, y, "Battery level", dimColor)
 	x += 18
-	c.text(x, y, "below 0: charging, exporting", dimColor)
+	if hint := "below 0: charging, exporting"; x+len(hint) <= len(c[y]) {
+		c.text(x, y, hint, dimColor)
+	}
 }
 
 func drawTimes(c canvas, y int, p plot) {
@@ -204,7 +218,7 @@ func (p plot) fill(power [nodeCount][]float64, nodes [nodeCount]nodeView) {
 			}
 			edge := p.row(power[n][x])
 			for y := min(zero, edge); y <= max(zero, edge) && edge != zero; y++ {
-				if (p.offset+x+y)%2 == 0 {
+				if y%2 == 0 && (p.offset+x+y/2)%2 == 0 { // sparse, so the lines stand out
 					p.dot(x, y, nodes[n].color)
 				}
 			}
