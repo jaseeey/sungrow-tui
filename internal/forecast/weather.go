@@ -1,6 +1,7 @@
 package forecast
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,11 @@ import (
 	"strings"
 	"time"
 	"unicode"
+)
+
+const (
+	timeFormat = "2006-01-02T15:04"
+	rainyShare = 0.25 // of the daylight before a day counts as wet
 )
 
 // Weather is a WMO weather code, as used by Open-Meteo.
@@ -88,16 +94,35 @@ func (p Place) Coordinates() string {
 	return fmt.Sprintf("%.1f, %.1f", p.Latitude, p.Longitude)
 }
 
+// Current is the weather at the time of the forecast.
+type Current struct {
+	Weather      Weather
+	TemperatureC float64
+	IsNight      bool
+}
+
+func (c Current) String() string {
+	switch {
+	case c.IsNight && c.Weather == 0:
+		return "Clear"
+	case c.IsNight && c.Weather == 1:
+		return "Mostly clear"
+	}
+	return c.Weather.String()
+}
+
 // sky is the forecast weather of each day and the sunlight of each hour, including the recent past.
 type sky struct {
 	zone  *time.Location
+	now   *Current // nil when it is not known
 	days  []Day
 	hours []hour
 }
 
 type hour struct {
-	end time.Time
-	sun float64 // kWh/m² during the hour
+	end         time.Time
+	sun         float64  // kWh/m² during the hour
+	temperature *float64 // in °C at the end of it, or nil when it is not known
 }
 
 func (s sky) sunBetween(from, to time.Time) float64 {
@@ -115,6 +140,29 @@ func (s sky) sunBetween(from, to time.Time) float64 {
 		}
 	}
 	return total
+}
+
+// curve is the power through a day at a given number of kWh for each kWh/m² of sunlight. An hour's average stands for
+// the middle of it.
+func (s sky) curve(midnight time.Time, yield float64) []Point {
+	var points []Point
+	for _, h := range s.hours {
+		if at := h.end.Add(-30 * time.Minute); !at.Before(midnight) && at.Before(midnight.AddDate(0, 0, 1)) {
+			points = append(points, Point{at, h.sun * yield * 1000})
+		}
+	}
+	return points
+}
+
+// temperatures has a point for each hour of a day, leaving out those that are not known.
+func (s sky) temperatures(midnight time.Time) []Point {
+	var points []Point
+	for _, h := range s.hours {
+		if h.temperature != nil && !h.end.Before(midnight) && !h.end.After(midnight.AddDate(0, 0, 1)) {
+			points = append(points, Point{h.end, *h.temperature})
+		}
+	}
+	return points
 }
 
 // weatherClient talks to Open-Meteo, which is free for non-commercial use, and GeoJS. Neither needs an account.
@@ -234,20 +282,30 @@ func rounded(degrees float64) float64 {
 func (c weatherClient) fetch(p Place) (sky, error) {
 	var reply struct {
 		Offset int `json:"utc_offset_seconds"`
-		Daily  struct {
+		Now    struct {
+			Weather     *Weather `json:"weather_code"`
+			Temperature *float64 `json:"temperature_2m"`
+			IsDay       *int     `json:"is_day"`
+		} `json:"current"`
+		Daily struct {
 			Time    []string   `json:"time"`
 			Weather []*Weather `json:"weather_code"`
+			Sunrise []string   `json:"sunrise"`
+			Sunset  []string   `json:"sunset"`
 		} `json:"daily"`
 		Hourly struct {
-			Time []string   `json:"time"`
-			Sun  []*float64 `json:"shortwave_radiation"` // W/m², averaged over the hour before
+			Time        []string   `json:"time"`
+			Weather     []*Weather `json:"weather_code"`
+			Sun         []*float64 `json:"shortwave_radiation"` // W/m², averaged over the hour before
+			Temperature []*float64 `json:"temperature_2m"`
 		} `json:"hourly"`
 	}
 	query := url.Values{
 		"latitude":      {strconv.FormatFloat(p.Latitude, 'f', 1, 64)},
 		"longitude":     {strconv.FormatFloat(p.Longitude, 'f', 1, 64)},
-		"daily":         {"weather_code"},
-		"hourly":        {"shortwave_radiation"},
+		"current":       {"weather_code,temperature_2m,is_day"},
+		"daily":         {"weather_code,sunrise,sunset"},
+		"hourly":        {"shortwave_radiation,weather_code,temperature_2m"},
 		"past_days":     {strconv.Itoa(keptDays)},
 		"forecast_days": {"3"},
 		"timezone":      {"auto"},
@@ -261,17 +319,73 @@ func (c weatherClient) fetch(p Place) (sky, error) {
 		return sky{}, errors.New("the weather service sent an incomplete forecast")
 	}
 	s := sky{zone: time.FixedZone("", reply.Offset)}
+	if now := reply.Now; now.Weather != nil && now.Temperature != nil && now.IsDay != nil {
+		s.now = &Current{*now.Weather, *now.Temperature, *now.IsDay == 0}
+	}
 	for i, date := range daily.Time {
-		s.days = append(s.days, Day{Date: date, Weather: *daily.Weather[i]})
+		day := Day{Date: date, Weather: *daily.Weather[i]}
+		if i < len(daily.Sunrise) && i < len(daily.Sunset) { // which are not worth losing the forecast over
+			day.Sunrise, _ = time.ParseInLocation(timeFormat, daily.Sunrise[i], s.zone)
+			day.Sunset, _ = time.ParseInLocation(timeFormat, daily.Sunset[i], s.zone)
+		}
+		s.days = append(s.days, day)
 	}
 	for i, text := range hourly.Time {
-		end, err := time.ParseInLocation("2006-01-02T15:04", text, s.zone)
+		end, err := time.ParseInLocation(timeFormat, text, s.zone)
 		if err != nil {
 			return sky{}, fmt.Errorf("the weather service sent an unknown time: %w", err)
 		}
-		s.hours = append(s.hours, hour{end, *hourly.Sun[i] / 1000})
+		h := hour{end: end, sun: *hourly.Sun[i] / 1000}
+		if i < len(hourly.Temperature) {
+			h.temperature = hourly.Temperature[i]
+		}
+		s.hours = append(s.hours, h)
+	}
+	for i := range s.days {
+		day := &s.days[i]
+		codes := map[time.Time]Weather{}
+		for n, h := range s.hours {
+			if n < len(hourly.Weather) && hourly.Weather[n] != nil && h.end.After(day.Sunrise) && h.end.Before(day.Sunset) {
+				codes[h.end] = *hourly.Weather[n]
+			}
+		}
+		if len(codes) > 0 { // the day's own code is that of its worst hour, even when that is at night
+			day.Weather = day.mostly(codes)
+		}
 	}
 	return s, nil
+}
+
+// mostly describes the daylight hours by their typical weather, where the hours around noon count the most. Rain is only
+// mentioned when it takes up enough of the day.
+func (d Day) mostly(codes map[time.Time]Weather) Weather {
+	var wet, dry []time.Time
+	var wetShare, dryShare float64
+	for at, w := range codes {
+		if w.Kind() >= Wet {
+			wet = append(wet, at)
+			wetShare += d.height(at)
+		} else {
+			dry = append(dry, at)
+			dryShare += d.height(at)
+		}
+	}
+	hours, left := dry, dryShare/2
+	if wetShare >= rainyShare*(wetShare+dryShare) {
+		hours, left = wet, wetShare/2
+	}
+	slices.SortFunc(hours, func(a, b time.Time) int { return cmp.Compare(codes[a], codes[b]) })
+	for _, at := range hours {
+		if left -= d.height(at); left <= 0 {
+			return codes[at]
+		}
+	}
+	return codes[hours[len(hours)-1]]
+}
+
+// height is roughly how high the sun stands, from 0 at sunrise and sunset to 1 at noon.
+func (d Day) height(at time.Time) float64 {
+	return math.Sin(math.Pi * float64(at.Sub(d.Sunrise)) / float64(d.Sunset.Sub(d.Sunrise)))
 }
 
 func (c weatherClient) get(address string, query url.Values, reply any) error {

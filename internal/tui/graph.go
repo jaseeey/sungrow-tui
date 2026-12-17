@@ -66,6 +66,7 @@ func (m model) record() model {
 			}
 		}
 		s.watts[home] = -s.watts[home]
+		m.trend = m.trend.add(s.at, s.watts[solar], s.watts[home])
 		if m.metrics.Valid["battery_soc_percent"] {
 			s.percent = m.metrics.BatterySOCPercent
 		}
@@ -73,25 +74,25 @@ func (m model) record() model {
 	if m.isBatteryControlled() {
 		m.lastControlled = s.at
 	}
-	m.history = m.history.add(s, m.staleAfter(), m.graphWindow())
+	m.history = m.history.add(s, m.staleAfter(), m.liveWindow())
 	return m
 }
 
-// graphWindow is the time the graph spans, with room for a useful number of readings when they are far apart.
-func (m model) graphWindow() time.Duration {
+// liveWindow is the time that the live graph spans, with room for a useful number of readings when they are far apart.
+func (m model) liveWindow() time.Duration {
 	return max(10*time.Minute, 60*m.interval)
 }
 
 // drawHistory draws the graph in a box.
 func (m model) drawHistory(c canvas, l layout) {
 	corner, height := point{0, l.totalsTop() + l.totalsHeight + 1}, l.graphHeight-1
-	title := fmt.Sprintf("Last %.0f minutes", m.graphWindow().Minutes())
+	h, window, title := m.graphed()
 	c.box(corner, l.width, height, title, textColor, dimColor)
 	top := 0
 	if height >= 14 {
 		top = 1 // a blank row above the legend, when the plot can spare it
 	}
-	drawGraph(c.inside(corner, l.width, height), top, height-2-top, m.history, m.graphWindow(), m.nodes())
+	drawGraph(c.inside(corner, l.width, height), top, height-2-top, h, window, m.nodes())
 }
 
 // drawGraph draws a legend, the plot and its times in the given rows of the canvas.
@@ -131,7 +132,10 @@ func drawLegend(c canvas, y int, nodes [nodeCount]nodeView) {
 }
 
 func drawTimes(c canvas, y int, p plot) {
-	const clock = "15:04"
+	clock := "15:04"
+	if p.window >= 24*time.Hour {
+		clock = "Mon 15:04"
+	}
 	for i := range 3 {
 		x := graphLabelWidth + i*(len(p.cells[0])-len(clock))/2
 		c.text(x, y, p.start.Add(p.window*time.Duration(i)/2).Format(clock), dimColor)

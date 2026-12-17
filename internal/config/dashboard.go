@@ -10,12 +10,12 @@ import (
 
 // Dashboard holds the settings for the dashboard's warnings.
 type Dashboard struct {
-	Morning      string `yaml:"morning"`        // when solar takes over again, so the battery should last until then
+	Morning      string `yaml:"morning"`        // when solar takes over again, or empty to follow the sun
 	ImportAlertW int    `yaml:"import_alert_w"` // how much has to come from the grid for a warning
 }
 
 func defaultDashboard() Dashboard {
-	return Dashboard{Morning: "07:00", ImportAlertW: 200}
+	return Dashboard{ImportAlertW: 200}
 }
 
 func dashboardFromEnv() Dashboard {
@@ -36,8 +36,11 @@ func (d Dashboard) overlay(b Dashboard) Dashboard {
 	return d
 }
 
-// MorningTime is the time of day that Morning stands for.
+// MorningTime is the time of day that Morning stands for, or a usual one when it is not set.
 func (d Dashboard) MorningTime() (time.Time, error) {
+	if d.Morning == "" {
+		d.Morning = "07:00"
+	}
 	t, err := time.Parse("15:04", d.Morning)
 	if err != nil {
 		return t, fmt.Errorf("invalid morning %q: use 24-hour time, such as 07:00", d.Morning)

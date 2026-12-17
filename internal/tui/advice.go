@@ -34,7 +34,11 @@ func (m model) adviceFor(n node, v nodeView) advice {
 			if watts > 0 {
 				a.text, a.color = formatPower(watts)+" spare", textColor
 				a.short = fmt.Sprintf("%s (%.0f%%)", a.text, percent)
+				break
 			}
+		}
+		if text, isKnown := m.sunText(m.lastUpdate); isKnown && state != "" {
+			a.text, a.short = text, text
 		}
 	case battery:
 		if outlook, isKnown := m.batteryOutlook(); isKnown {
@@ -87,8 +91,8 @@ func (m model) isImportHigh() bool {
 	return false
 }
 
-// batteryOutlook says how long the battery lasts at its recent rate. Running out before the morning is a warning,
-// except between the morning and midday, as solar can still make up for it then.
+// batteryOutlook says how long the battery lasts at its recent rate. Running out before solar runs the home again
+// is a warning, unless solar can still make up for it today.
 func (m model) batteryOutlook() (advice, bool) {
 	d, now := m.metrics, m.lastUpdate
 	watts := m.recentDischarge(now)
@@ -97,9 +101,9 @@ func (m model) batteryOutlook() (advice, bool) {
 		return advice{}, false
 	}
 	hours := usable * 1000 / watts
-	morning := nextTimeOfDay(now, m.morning)
-	if hours >= morning.Sub(now).Hours() {
-		return advice{"lasts past " + morning.Format("15:04"), m.stateText(m.nodes()[battery]), dimColor, false}, true
+	returns, _ := m.solarReturns(now)
+	if hours >= returns.Sub(now).Hours() {
+		return advice{"lasts past " + returns.Format("15:04"), m.stateText(m.nodes()[battery]), dimColor, false}, true
 	}
 	left := time.Duration(hours * float64(time.Hour))
 	a := advice{text: fmt.Sprintf("lasts %.0f min", left.Minutes()), color: dimColor}
@@ -108,7 +112,7 @@ func (m model) batteryOutlook() (advice, bool) {
 		end := now.Add(left).Round(10 * time.Minute).Format("15:04") // rounded, so that it does not keep changing
 		a.text, a.short = "lasts until "+end, "until "+end
 	}
-	if isToday := morning.Day() == now.Day(); isToday || now.Hour() >= 12 {
+	if m.isToday(returns, now) || !m.isSolarAhead(now) {
 		a.color, a.isWarning = solarColor, true
 	}
 	return a, true

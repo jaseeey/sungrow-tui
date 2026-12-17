@@ -27,7 +27,7 @@ func flatSky(first time.Time, watts ...float64) sky {
 			if h > 6 && h <= 18 {
 				sun = w / 1000
 			}
-			s.hours = append(s.hours, hour{midnight.Add(time.Duration(h) * time.Hour), sun})
+			s.hours = append(s.hours, hour{end: midnight.Add(time.Duration(h) * time.Hour), sun: sun})
 		}
 	}
 	return s
@@ -125,8 +125,9 @@ func fakeWeather(t *testing.T, s *Service) *[]url.Values {
 				times, sun = append(times, fmt.Sprintf("%sT%02d:00", day, h)), append(sun, 100)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"utc_offset_seconds": 0, "daily": map[string]any{"time": dates, "weather_code": codes},
-			"hourly": map[string]any{"time": times, "shortwave_radiation": sun}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"utc_offset_seconds": 0, "current": map[string]any{"weather_code": 0, "temperature_2m": 21.4, "is_day": 0}, "daily": map[string]any{"time": dates, "weather_code": codes,
+			"sunrise": []string{dates[0] + "T06:10", dates[1] + "T06:11"}, "sunset": []string{dates[0] + "T18:20", "unknown"}},
+			"hourly": map[string]any{"time": times, "shortwave_radiation": sun, "temperature_2m": sun}})
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -143,8 +144,14 @@ func TestRefreshLooksUpTheTownOnce(t *testing.T) {
 		if err != nil || o.Place != "Springfield, Massachusetts, US" {
 			t.Fatalf("outlook = %+v, %v", o, err)
 		}
-		if day, isKnown := o.On(time.Now()); !isKnown || day.Weather.String() != "Rain" {
+		if day, isKnown := o.On(time.Now()); !isKnown || day.Weather.String() != "Rain" || day.Sunrise.Format("15:04") != "06:10" || day.Sunset.Format("15:04") != "18:20" {
 			t.Errorf("today = %+v", day)
+		}
+		if day, _ := o.On(time.Now()); len(day.Temperature) < 24 || day.Temperature[0].Watts != 100 {
+			t.Errorf("temperatures = %v", day.Temperature)
+		}
+		if o.Now == nil || o.Now.String() != "Clear" || o.Now.TemperatureC != 21.4 {
+			t.Errorf("now = %+v", o.Now)
 		}
 		last := (*asked)[len(*asked)-1]
 		if last.Get("latitude") != "42.1" || last.Get("longitude") != "-72.6" {
@@ -298,5 +305,35 @@ func TestHereNeedsATown(t *testing.T) {
 			t.Errorf("%s gave %+v, %v", body, p, err)
 		}
 		server.Close()
+	}
+}
+
+func TestDaysAreDescribedByTheirDaylight(t *testing.T) {
+	for name, c := range map[string]struct {
+		codes string // from midnight, one for each hour
+		want  string
+	}{
+		"cloud before sunrise":  {"3,3,3,3,3,3,3,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0", "Sunny"},
+		"storm at night":        {"95,95,95,95,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,0,95,95,95,95", "Mostly sunny"},
+		"cloudy":                {"0,0,0,0,0,0,0,0,3,3,3,3,3,3,3,3,0,0,0,0,0,0,0,0", "Cloudy"},
+		"one shower":            {"0,0,0,0,0,0,0,0,2,2,2,2,2,2,80,2,2,2,2,0,0,0,0,0", "Partly cloudy"},
+		"rain in the afternoon": {"0,0,0,0,0,0,0,0,2,2,2,2,2,63,63,63,61,2,2,0,0,0,0,0", "Rain"},
+		"rain all day":          {"65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65,65", "Heavy rain"},
+		"hours are missing":     {"null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null", "Thunderstorms"},
+	} {
+		var times []string
+		for h := range 24 {
+			times = append(times, fmt.Sprintf(`"2026-03-10T%02d:00"`, h))
+		}
+		body := fmt.Sprintf(`{"daily":{"time":["2026-03-10"],"weather_code":[95],"sunrise":["2026-03-10T06:00"],"sunset":["2026-03-10T18:30"]},
+			"hourly":{"time":[%s],"weather_code":[%s],"shortwave_radiation":[%s0]}}`, strings.Join(times, ","), c.codes, strings.Repeat("0,", 23))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }))
+		client := newWeatherClient()
+		client.forecastURL = server.URL
+		sky, err := client.fetch(Place{})
+		server.Close()
+		if err != nil || sky.days[0].Weather.String() != c.want {
+			t.Errorf("%s: %+v, %v, want %s", name, sky.days, err, c.want)
+		}
 	}
 }

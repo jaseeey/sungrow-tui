@@ -1,0 +1,275 @@
+package daemon
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+	"time"
+
+	"sungrow-manager/internal/forecast"
+	"sungrow-manager/internal/recording"
+)
+
+var (
+	zone   = time.FixedZone("", 9*3600+1800)
+	monday = time.Date(2026, 3, 9, 0, 0, 0, 0, zone)
+)
+
+func value(v float64) *float64 { return &v }
+
+// sunlight is even from 06:00 to 18:00.
+func sunlight(at time.Time) float64 {
+	if h := at.In(zone).Hour(); h >= 6 && h < 18 {
+		return 500
+	}
+	return 0
+}
+
+// recorded is some days of a home that uses 1 kW, and 3 kW at weekends, with panels that are in the shade after noon.
+func recorded(days int) []recording.Sample {
+	var samples []recording.Sample
+	var made float64
+	for at := monday; at.Before(monday.AddDate(0, 0, days)); at = at.Add(5 * time.Minute) {
+		if at.Hour() == 0 && at.Minute() == 0 {
+			made = 0
+		}
+		sun, solar, use := sunlight(at), sunlight(at)*10, 1000.0
+		if at.Hour() >= 12 {
+			solar /= 5
+		}
+		if dayKind(at) == 1 {
+			use = 3000
+		}
+		made += solar / 1000 / 12
+		samples = append(samples, recording.Sample{At: at.UTC(), SolarW: &solar, SunlightWm2: &sun, HomeW: &use, SolarKWh: value(made)})
+	}
+	return samples
+}
+
+func outlook(from time.Time) forecast.Outlook {
+	o := forecast.Outlook{Zone: zone}
+	for d := range 2 {
+		midnight := from.AddDate(0, 0, d)
+		day := forecast.Day{Date: midnight.Format(dateFormat), Sunrise: midnight.Add(6 * time.Hour), Sunset: midnight.Add(18 * time.Hour)}
+		for h := range 24 {
+			at := midnight.Add(time.Duration(h)*time.Hour + 30*time.Minute)
+			day.Sunlight = append(day.Sunlight, forecast.Point{At: at, Watts: sunlight(at)})
+		}
+		o.Days = append(o.Days, day)
+	}
+	return o
+}
+
+func TestImproveGoesByTheHour(t *testing.T) {
+	h := learn(recorded(28), zone, zone)
+	friday := monday.AddDate(0, 0, 32)
+	o := improve(outlook(friday), h, map[string]prediction{}, forecast.Reading{At: friday.Add(12 * time.Hour), SolarKWh: 33}, friday.Add(12*time.Hour))
+	today, tomorrow := o.Days[0], o.Days[1]
+	morning, afternoon := tomorrow.PowerAt(friday.Add(33*time.Hour+30*time.Minute)), tomorrow.PowerAt(friday.Add(38*time.Hour+30*time.Minute))
+	if morning < 4800 || morning > 5000 || afternoon > 1200 {
+		t.Errorf("made %v W in the morning and %v W in the shade", morning, afternoon)
+	}
+	if tomorrow.SolarKWh < 34 || tomorrow.SolarKWh > 38 {
+		t.Errorf("tomorrow = %v kWh, want about 36", tomorrow.SolarKWh)
+	}
+	if today.SolarKWh < 38 || today.SolarKWh > 41 {
+		t.Errorf("today = %v kWh, want the 33 so far and about 6 more", today.SolarKWh)
+	}
+	if today.UseKWh < 24 || today.UseKWh > 30 || tomorrow.UseKWh < 60 || tomorrow.UseKWh > 72 {
+		t.Errorf("use = %v kWh on Friday and %v on Saturday", today.UseKWh, tomorrow.UseKWh)
+	}
+	if o.TypicalUseKWh < 34 || o.TypicalUseKWh > 41 {
+		t.Errorf("typical use = %v kWh", o.TypicalUseKWh)
+	}
+}
+
+func TestImproveNeedsEnoughData(t *testing.T) {
+	few := recorded(1)[:7*12] // until 07:00
+	before := outlook(monday)
+	before.TypicalUseKWh = 20
+	o := improve(before, learn(few, zone, zone), map[string]prediction{}, forecast.Reading{At: monday}, monday.Add(7*time.Hour))
+	if o.HasSolar || o.Days[0].Curve != nil || o.Days[0].Use != nil || o.TypicalUseKWh != 20 {
+		t.Errorf("outlook = %+v", o)
+	}
+}
+
+// expecting is a prediction of an amount of energy from panels that make 1 kW of 1 kW/m².
+func expecting(solarKWh float64, kind forecast.Kind) prediction {
+	return prediction{[24]float64{12: solarKWh}, kind}
+}
+
+func TestCorrectionFollowsTheMisses(t *testing.T) {
+	h := habits{yield: [24]float64{12: 1}, made: map[string]float64{}}
+	if got := correction(map[string]prediction{"a": expecting(10, forecast.Clear)}, h, forecast.Clear); got != 1 {
+		t.Errorf("without days to compare = %v", got)
+	}
+	predictions := map[string]prediction{}
+	for d := range 20 {
+		date := monday.AddDate(0, 0, d).Format(dateFormat)
+		predictions[date], h.made[date] = expecting(50, forecast.Clear), 40
+		got := correction(predictions, h, forecast.Clear)
+		if d == 0 && got < 0.9 || d == 19 && math.Abs(got-0.8) > 0.03 {
+			t.Errorf("after %d days = %v", d+1, got)
+		}
+	}
+	for d := range 20 {
+		date := monday.AddDate(0, 0, 20+d).Format(dateFormat)
+		predictions[date], h.made[date] = expecting(20, forecast.Wet), 26
+	}
+	clear, wet := correction(predictions, h, forecast.Clear), correction(predictions, h, forecast.Wet)
+	if math.Abs(clear-0.8) > 0.03 || math.Abs(wet-1.3) > 0.06 {
+		t.Errorf("clear days = %v and wet days = %v", clear, wet)
+	}
+	predictions["2020-01-01"], h.made["2020-01-01"] = prediction{}, 40 // saved by an older version
+	if got := correction(predictions, h, forecast.Clear); got != clear {
+		t.Errorf("with a prediction that has no sunlight = %v", got)
+	}
+	for date := range h.made {
+		h.made[date] = 0
+	}
+	if got := correction(predictions, h, forecast.Clear); got != minCorrection {
+		t.Errorf("nothing made = %v", got)
+	}
+}
+
+func TestCorrectionLastsPastMidnight(t *testing.T) {
+	h, predictions := learn(recorded(28), zone, zone), map[string]prediction{}
+	for d := range 28 { // the sunlight was always forecast a quarter too high
+		p := prediction{}
+		for hour := 6; hour < 18; hour++ {
+			p.Sunlight[hour] = 0.625
+		}
+		predictions[monday.AddDate(0, 0, d).Format(dateFormat)] = p
+	}
+	sunday, midnight := monday.AddDate(0, 0, 34), monday.AddDate(0, 0, 35)
+	before := improve(outlook(sunday), h, predictions, forecast.Reading{At: sunday}, midnight.Add(-time.Minute)).Days[1]
+	after := improve(outlook(midnight), h, predictions, forecast.Reading{At: midnight}, midnight.Add(time.Minute)).Days[0]
+	if before.SolarKWh > 31 || math.Abs(before.SolarKWh-after.SolarKWh) > 0.5 {
+		t.Errorf("%v kWh before midnight and %v after", before.SolarKWh, after.SolarKWh)
+	}
+	if late := improve(outlook(midnight), h, predictions, forecast.Reading{At: midnight}, midnight.Add(9*time.Hour)).Days[0]; late.Curve[9].Watts < 4600 {
+		t.Errorf("the hour that has begun is still corrected: %v W", late.Curve[9].Watts)
+	}
+}
+
+// warmWeekends is four weeks at 20 °C, with two weekends at 35 °C.
+func warmWeekends(watts func(isWeekend bool, celsius float64) float64) []recording.Sample {
+	samples := recorded(28)
+	for i := range samples {
+		s, celsius := &samples[i], 20.0
+		isWeekend := dayKind(s.At.In(zone)) == 1
+		if isWeekend && i/288 < 14 {
+			celsius = 35
+		}
+		use := watts(isWeekend, celsius)
+		s.TemperatureC, s.HomeW = &celsius, &use
+	}
+	return samples
+}
+
+func useOn(h habits, date time.Time, celsius float64) float64 {
+	o := outlook(date)
+	for hour := range 25 {
+		o.Days[0].Temperature = append(o.Days[0].Temperature, forecast.Point{At: date.Add(time.Duration(hour) * time.Hour), Watts: celsius})
+	}
+	return improve(o, h, map[string]prediction{}, forecast.Reading{At: date}, date).Days[0].UseKWh
+}
+
+func TestWeekendsAreNotMistakenForHeat(t *testing.T) {
+	h := learn(warmWeekends(func(isWeekend bool, _ float64) float64 {
+		if isWeekend {
+			return 2500
+		}
+		return 800
+	}), zone, zone)
+	if h.heat.watts > 1 {
+		t.Errorf("%v W for each degree of a home that does not cool", h.heat.watts)
+	}
+}
+
+func TestHeatIsCountedOnce(t *testing.T) {
+	h := learn(warmWeekends(func(_ bool, celsius float64) float64 { return 800 + 150*degreesHot(celsius) }), zone, zone)
+	saturday := monday.AddDate(0, 0, 33)
+	for name, c := range map[string]struct {
+		date          time.Time
+		celsius, want float64
+	}{"mild Saturday": {saturday, 20, 19.2}, "hot Saturday": {saturday, 35, 58.8}, "mild Monday": {saturday.AddDate(0, 0, 2), 20, 19.2}} {
+		if got := useOn(h, c.date, c.celsius); math.Abs(got-c.want) > 3 {
+			t.Errorf("%s: %v kWh, want about %v", name, got, c.want)
+		}
+	}
+}
+
+func TestUseFollowsDaylightSaving(t *testing.T) {
+	adelaide, err := time.LoadLocation("Australia/Adelaide")
+	if err != nil {
+		t.Skip(err)
+	}
+	var samples []recording.Sample
+	for at := time.Date(2026, 9, 7, 0, 0, 0, 0, adelaide); at.Before(time.Date(2026, 10, 4, 0, 0, 0, 0, adelaide)); at = at.Add(5 * time.Minute) {
+		use := 500.0
+		if at.Hour() == 7 {
+			use = 3000
+		}
+		samples = append(samples, recording.Sample{At: at, HomeW: &use})
+	}
+	h := learn(samples, time.FixedZone("", 10*3600+1800), adelaide)
+	if h.use[0][7] < 2900 || h.use[0][8] > 600 {
+		t.Errorf("breakfast uses %v W at 7 and %v W at 8", h.use[0][7], h.use[0][8])
+	}
+}
+
+func TestUseFollowsTheTemperature(t *testing.T) {
+	samples := recorded(28)
+	for i := range samples {
+		s := &samples[i]
+		celsius := 20 + 5*float64(i/288%4) // 20, 25, 30 and 35 °C in turn
+		use := *s.HomeW + 200*degreesHot(celsius)
+		s.TemperatureC, s.HomeW = &celsius, &use
+	}
+	h := learn(samples, zone, zone)
+	if h.heat.watts < 180 || h.heat.watts > 220 || h.cold.watts != 0 {
+		t.Errorf("for each degree: %v W hot, %v W cold", h.heat.watts, h.cold.watts)
+	}
+	useAt := func(celsius float64) float64 { return useOn(h, monday.AddDate(0, 0, 28), celsius) }
+	if mild, hot := useAt(20), useAt(34); mild < 20 || mild > 34 || math.Abs(hot-mild-48) > 5 {
+		t.Errorf("use = %v kWh on a mild day and %v on a hot one", mild, hot)
+	}
+}
+
+func TestPredictionsAreMadeInTheEvening(t *testing.T) {
+	h, predictions := learn(recorded(28), zone, zone), map[string]prediction{}
+	improve(outlook(monday), h, predictions, forecast.Reading{At: monday}, monday.Add(12*time.Hour))
+	if len(predictions) != 0 {
+		t.Errorf("at noon: %v", predictions)
+	}
+	o := improve(outlook(monday), h, predictions, forecast.Reading{At: monday}, monday.Add(20*time.Hour))
+	if got := predictions["2026-03-10"]; len(predictions) != 1 || got.Sunlight[8] != 0.5 || got.Sunlight[20] != 0 || o.Days[1].SolarKWh == 0 {
+		t.Errorf("in the evening: %v", predictions)
+	}
+}
+
+func TestOnlyFullDaysCount(t *testing.T) {
+	samples := recorded(3)
+	h := learn(samples[:2*288+100], zone, zone)
+	if len(h.made) != 2 || h.made["2026-03-09"] < 35.9 || h.made["2026-03-09"] > 36.1 {
+		t.Errorf("made = %v", h.made)
+	}
+}
+
+func TestOutlookSurvivesTheWire(t *testing.T) {
+	want := improve(outlook(monday), learn(recorded(28), zone, zone), map[string]prediction{}, forecast.Reading{At: monday}, monday.Add(12*time.Hour))
+	want.Place, want.Now = "Springfield", &forecast.Current{Weather: 3, TemperatureC: 21, IsNight: true}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got forecast.Outlook
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	day, isKnown := got.On(monday.Add(time.Hour))
+	if !isKnown || got.Place != "Springfield" || *got.Now != *want.Now || len(day.Curve) != 24 || day.SolarKWh != want.Days[0].SolarKWh || !day.Sunrise.Equal(want.Days[0].Sunrise) {
+		t.Errorf("got %+v", got)
+	}
+}

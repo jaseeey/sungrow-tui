@@ -22,6 +22,7 @@ type Config struct {
 
 	Dashboard Dashboard `yaml:"dashboard"`
 	Forecast  Forecast  `yaml:"forecast"`
+	Daemon    Daemon    `yaml:"daemon"`
 }
 
 func Default() Config {
@@ -33,11 +34,12 @@ func Default() Config {
 		Output:   "json",
 
 		Dashboard: defaultDashboard(),
+		Daemon:    defaultDaemon(),
 	}
 }
 
 func FromEnv() Config {
-	c := Config{Dashboard: dashboardFromEnv(), Forecast: forecastFromEnv()}
+	c := Config{Dashboard: dashboardFromEnv(), Forecast: forecastFromEnv(), Daemon: daemonFromEnv()}
 	if v := strings.TrimSpace(os.Getenv("SUNGROW_HOST")); v != "" {
 		c.Host = v
 	}
@@ -126,6 +128,7 @@ func Overlay(a, b Config) Config {
 	}
 	c.Dashboard = c.Dashboard.overlay(b.Dashboard)
 	c.Forecast = c.Forecast.overlay(b.Forecast)
+	c.Daemon = c.Daemon.overlay(b.Daemon)
 	return c
 }
 
@@ -135,9 +138,11 @@ func Resolve(configPath string, flags Config) (Config, error) {
 	c := Default()
 	// YAML
 	if p := findConfigPath(configPath); p != "" {
-		if yc, err := LoadYAML(p); err == nil {
-			c = Overlay(c, yc)
+		yc, err := LoadYAML(p)
+		if err != nil {
+			return c, fmt.Errorf("cannot read the config file %s: %w", p, err)
 		}
+		c = Overlay(c, yc)
 	}
 	// Env
 	c = Overlay(c, FromEnv())

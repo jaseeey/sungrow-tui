@@ -56,6 +56,10 @@ func Edit(path string, changes ...Change) error {
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
+	var saved Config
+	if yaml.Unmarshal(after, &saved) == nil && saved.Daemon.Password != "" {
+		mode &= 0o600
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

@@ -78,7 +78,7 @@ func keyed(m model, keys ...string) (model, bool) {
 }
 
 func controlling(f *fakeController) model {
-	m := NewModel(nil, config.Default())
+	m := NewModel(Source{}, config.Default())
 	m.battery.controller = f
 	next, cmd := m.checkBattery()
 	done, _ := next.Update(cmd())
@@ -86,7 +86,7 @@ func controlling(f *fakeController) model {
 }
 
 func TestControlsAreOffByDefault(t *testing.T) {
-	m, _ := keyed(NewModel(nil, config.Default()), "c", "x", "s")
+	m, _ := keyed(NewModel(Source{}, config.Default()), "c", "x", "s")
 	if m.battery.panel != nil || strings.Contains(m.View(), "c charge") {
 		t.Errorf("controls shown:\n%s", m.View())
 	}
@@ -190,7 +190,7 @@ func TestQuitBeforeTheFirstCheckStopsAResumedSession(t *testing.T) {
 		Setting: control.Setting{Mode: 3, Command: 0xBB, PowerW: 1000},
 		Session: &control.Session{Action: control.Discharge, PowerW: 1000, EndsAt: time.Now().Add(time.Hour)},
 	}}
-	m := NewModel(nil, config.Default())
+	m := NewModel(Source{}, config.Default())
 	m.battery.controller = f
 	m, isQuit := keyed(m, "q")
 	if isQuit {

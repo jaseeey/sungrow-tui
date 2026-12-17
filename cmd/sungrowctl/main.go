@@ -11,6 +11,7 @@ import (
 
 	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
+	"sungrow-manager/internal/daemon"
 	"sungrow-manager/internal/forecast"
 	"sungrow-manager/internal/logging"
 	mdb "sungrow-manager/internal/modbus"
@@ -41,6 +42,8 @@ func main() {
 		must(runProbe(os.Args[2:]))
 	case "dash":
 		must(runDash(os.Args[2:]))
+	case "serve":
+		must(runServe(os.Args[2:]))
 	default:
 		usage()
 		os.Exit(1)
@@ -50,13 +53,14 @@ func main() {
 func usage() {
 	fmt.Fprintf(os.Stderr, "sungrowctl <command> [flags]\n\n")
 	fmt.Fprintf(os.Stderr, "Commands:\n")
-	fmt.Fprintf(os.Stderr, "  setup\t\tFind the inverter and set the forecast's town\n")
+	fmt.Fprintf(os.Stderr, "  setup\t\tFind the inverter or a daemon, and set the forecast's town\n")
 	fmt.Fprintf(os.Stderr, "  ping\t\tRead and print device serial\n")
 	fmt.Fprintf(os.Stderr, "  limit get\tRead export limit enable/value\n")
 	fmt.Fprintf(os.Stderr, "  metrics\tSingle-shot metrics (JSON/table)\n")
 	fmt.Fprintf(os.Stderr, "  watch\t\tStream metrics\n")
 	fmt.Fprintf(os.Stderr, "  probe\t\tRead-only register dump\n")
 	fmt.Fprintf(os.Stderr, "  dash\t\tInteractive dashboard (full-screen); --control allows charging and discharging\n")
+	fmt.Fprintf(os.Stderr, "  serve\t\tRecord the inverter around the clock for dashboards to use\n")
 }
 
 func must(err error) {
@@ -266,7 +270,8 @@ func runWatch(args []string) error {
 
 func runDash(args []string) error {
 	fs := flag.NewFlagSet("dash", flag.ContinueOnError)
-	canControl := fs.Bool("control", false, "Allow charging and discharging the battery")
+	canControl := fs.Bool("control", false, "Allow charging and discharging the battery, which connects straight to the inverter")
+	isDirect := fs.Bool("direct", false, "Connect straight to the inverter instead of the daemon")
 	fs.SetOutput(os.Stderr)
 	host, port, unit, timeout, interval, _, verbose, configPath := commonFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -280,6 +285,11 @@ func runDash(args []string) error {
 	if _, err := c.Dashboard.MorningTime(); err != nil {
 		return err
 	}
+	if c.Daemon.Address != "" && !*isDirect && !*canControl && *host == "" {
+		client := daemon.NewClient(c.Daemon.HostPort(), c.Daemon.Password, c.Timeout)
+		name := "through the daemon at " + c.Daemon.Address
+		return tui.RunDashboard(tui.Source{Name: name, Inverter: client, Forecast: client, History: client}, c, nil)
+	}
 	if err := config.ValidateHost(c); err != nil {
 		return err
 	}
@@ -288,17 +298,16 @@ func runDash(args []string) error {
 		return err
 	}
 	// No Close: it would wait for a read in progress, and exiting drops the connection anyway.
-	reader := sg.Reader{C: cli, Logger: nil}
-	var service *forecast.Service
+	source := tui.Source{Name: fmt.Sprintf("%s (unit %d)", c.Host, c.UnitID), Inverter: &sg.Reader{C: cli}}
 	if c.Forecast.Location != "" {
 		path, err := forecast.MemoryPath(c.Host, c.Port, c.UnitID)
 		if err != nil {
 			return err
 		}
-		service = forecast.New(c.Forecast.Location, path)
+		source.Forecast = forecast.New(c.Forecast.Location, path)
 	}
 	if !*canControl {
-		return tui.RunDashboard(&reader, c, nil, service)
+		return tui.RunDashboard(source, c, nil)
 	}
 	path, err := control.SessionPath(c.Host, c.Port, c.UnitID)
 	if err != nil {
@@ -308,7 +317,7 @@ func runDash(args []string) error {
 	if err != nil {
 		return err
 	}
-	return tui.RunDashboard(&reader, c, controller, service)
+	return tui.RunDashboard(source, c, controller)
 }
 
 func runProbe(args []string) error {

@@ -50,6 +50,12 @@ func answering(saved config.Config, inverters []discover.Inverter, answers ...st
 			return nil, forecast.ErrLocation
 		},
 		here: func() (forecast.Place, error) { return massachusetts, nil },
+		checkDaemon: func(d config.Daemon) error {
+			if d.HostPort() != "10.0.0.2:8765" || d.Password != "the-right-password" {
+				return errors.New("cannot reach the daemon")
+			}
+			return nil
+		},
 	}
 	changes, err := s.ask(saved)
 	var text []string
@@ -74,21 +80,21 @@ func TestSetup(t *testing.T) {
 		answers   []string
 		want      string
 	}{
-		"scan and skip the town":   {config.Config{}, one, []string{"", "", ""}, "host=10.0.0.5"},
-		"choose an inverter":       {config.Config{}, two, []string{"", "3", "2", ""}, "host=10.0.0.6"},
-		"refuse, then type":        {config.Config{}, one, []string{"", "n", "10.0.0.9", ""}, "host=10.0.0.9"},
-		"none found, then type":    {config.Config{}, nil, []string{"", "10.0.0.9", ""}, "host=10.0.0.9"},
-		"no answer, then use it":   {config.Config{}, nil, []string{"10.0.0.8", "", "10.0.0.7", "y", ""}, "host=10.0.0.7"},
-		"keep everything":          {saved, nil, []string{"", ""}, ""},
-		"scan another network":     {config.Config{}, other, []string{"8.8.8.0/24", "192.168.0.0/16", "192.168.1.0/24", "", ""}, "host=192.168.1.7"},
-		"find another network":     {config.Config{}, other, []string{"", "", ""}, "host=192.168.1.7"},
-		"scan again":               {saved, one, []string{"?", "y", ""}, "host=10.0.0.5"},
-		"choose a town":            {saved, nil, []string{"", "Springfield", "1"}, "forecast.location=39.8, -89.6 # Springfield, Illinois, US"},
-		"a full name":              {saved, nil, []string{"", "Springfield, Illinois, US", ""}, "forecast.location=39.8, -89.6 # Springfield, Illinois, US"},
-		"guess the town":           {saved, nil, []string{"", "?", ""}, "forecast.location=42.1, -72.6 # Springfield, Massachusetts, US"},
-		"a wrong guess, then type": {saved, nil, []string{"", "?", "n", "Nowhere", "Springfield", "", "Springfield", "2"}, "forecast.location=42.1, -72.6 # Springfield, Massachusetts, US"},
-		"coordinates":              {saved, nil, []string{"", "1.23, 4.56", ""}, "forecast.location=1.2, 4.6"},
-		"no forecast":              {saved, nil, []string{"", "-"}, "forecast.location="},
+		"scan and skip the town":   {config.Config{}, one, []string{"", "", "", "", ""}, "host=10.0.0.5"},
+		"choose an inverter":       {config.Config{}, two, []string{"", "", "", "3", "2", ""}, "host=10.0.0.6"},
+		"refuse, then type":        {config.Config{}, one, []string{"", "", "", "n", "10.0.0.9", ""}, "host=10.0.0.9"},
+		"none found, then type":    {config.Config{}, nil, []string{"", "", "", "10.0.0.9", ""}, "host=10.0.0.9"},
+		"no answer, then use it":   {config.Config{}, nil, []string{"", "", "10.0.0.8", "", "10.0.0.7", "y", ""}, "host=10.0.0.7"},
+		"keep everything":          {saved, nil, []string{"", "", "", ""}, ""},
+		"scan another network":     {config.Config{}, other, []string{"", "", "8.8.8.0/24", "192.168.0.0/16", "192.168.1.0/24", "", ""}, "host=192.168.1.7"},
+		"find another network":     {config.Config{}, other, []string{"", "", "", "", ""}, "host=192.168.1.7"},
+		"scan again":               {saved, one, []string{"", "", "?", "y", ""}, "host=10.0.0.5"},
+		"choose a town":            {saved, nil, []string{"", "", "", "Springfield", "1"}, "forecast.location=39.8, -89.6 # Springfield, Illinois, US"},
+		"a full name":              {saved, nil, []string{"", "", "", "Springfield, Illinois, US", ""}, "forecast.location=39.8, -89.6 # Springfield, Illinois, US"},
+		"guess the town":           {saved, nil, []string{"", "", "", "?", ""}, "forecast.location=42.1, -72.6 # Springfield, Massachusetts, US"},
+		"a wrong guess, then type": {saved, nil, []string{"", "", "", "?", "n", "Nowhere", "Springfield", "", "Springfield", "2"}, "forecast.location=42.1, -72.6 # Springfield, Massachusetts, US"},
+		"coordinates":              {saved, nil, []string{"", "", "", "1.23, 4.56", ""}, "forecast.location=1.2, 4.6"},
+		"no forecast":              {saved, nil, []string{"", "", "", "-"}, "forecast.location="},
 	} {
 		if got, out, err := answering(c.saved, c.inverters, c.answers...); err != nil || got != c.want {
 			t.Errorf("%s: changes %q, %v, want %q:\n%s", name, got, err, c.want, out)
@@ -96,14 +102,42 @@ func TestSetup(t *testing.T) {
 	}
 }
 
+func TestSetupWithADaemon(t *testing.T) {
+	away := config.Config{Daemon: config.Daemon{Address: "10.0.0.2", Password: "the-right-password"}}
+	here := config.Config{Host: "10.0.0.1", Daemon: config.Daemon{Address: config.ThisComputer, Password: "the-right-password"}}
+	for name, c := range map[string]struct {
+		saved   config.Config
+		answers []string
+		want    string
+	}{
+		"on another computer":       {config.Config{}, []string{"", "10.0.0.2", "the-right-password"}, "daemon.address=10.0.0.2; daemon.password=the-right-password"},
+		"a wrong password, then ok": {config.Config{}, []string{"", "10.0.0.2", "wrong", "n", "10.0.0.2", "the-right-password"}, "daemon.address=10.0.0.2; daemon.password=the-right-password"},
+		"use it while it is off":    {config.Config{}, []string{"n", "10.0.0.3", "the-right-password", "y"}, "daemon.address=10.0.0.3; daemon.password=the-right-password"},
+		"keep it":                   {away, []string{"", ""}, ""},
+		"stop using it":             {away, []string{"", "-", "10.0.0.9", ""}, "daemon.address=; host=10.0.0.9"},
+		"keep it here":              {here, []string{"", "", ""}, ""},
+		"stop running it here":      {here, []string{"n", "", "", ""}, "daemon.address="},
+		"move it here":              {away, []string{"y", "10.0.0.9", ""}, "daemon.address=127.0.0.1; host=10.0.0.9"},
+	} {
+		if got, out, err := answering(c.saved, nil, c.answers...); err != nil || got != c.want {
+			t.Errorf("%s: changes %q, %v, want %q:\n%s", name, got, err, c.want, out)
+		}
+	}
+	first, _, err := answering(config.Config{}, nil, "y", "10.0.0.9", "")
+	second, _, _ := answering(config.Config{}, nil, "y", "10.0.0.9", "")
+	if err != nil || !strings.HasPrefix(first, "daemon.address=127.0.0.1; daemon.password=") || len(first) < 80 || first == second {
+		t.Errorf("a new daemon here: %q, %v", first, err)
+	}
+}
+
 func TestSetupCanBeCancelled(t *testing.T) {
-	if got, out, err := answering(config.Config{}, nil, "10.0.0.9"); !errors.Is(err, errCancelled) || got != "" {
+	if got, out, err := answering(config.Config{}, nil, "", "", "10.0.0.9"); !errors.Is(err, errCancelled) || got != "" {
 		t.Errorf("changes %q, %v:\n%s", got, err, out)
 	}
 }
 
 func TestRunSetupSavesThePortAndUnit(t *testing.T) {
-	for _, name := range []string{"SUNGROW_HOST", "SUNGROW_PORT", "SUNGROW_UNIT", "SUNGROW_LOCATION"} {
+	for _, name := range []string{"SUNGROW_HOST", "SUNGROW_PORT", "SUNGROW_UNIT", "SUNGROW_LOCATION", "SUNGROW_DAEMON", "SUNGROW_DAEMON_PASSWORD"} {
 		t.Setenv(name, "")
 	}
 	path, answers := filepath.Join(t.TempDir(), "config.yaml"), filepath.Join(t.TempDir(), "answers")
@@ -122,10 +156,10 @@ func TestRunSetupSavesThePortAndUnit(t *testing.T) {
 		c, _ := config.LoadYAML(path)
 		return c, err
 	}
-	if c, err := run("\n\n"); err != nil || c.Host != "10.0.0.1" || c.Port != 1502 || c.UnitID != 2 {
+	if c, err := run("\n\n\n\n"); err != nil || c.Host != "10.0.0.1" || c.Port != 1502 || c.UnitID != 2 {
 		t.Errorf("config = %+v, %v", c, err)
 	}
-	if c, err := run("\n"); !errors.Is(err, errCancelled) || c.Port != 0 {
+	if c, err := run("\n\n\n"); !errors.Is(err, errCancelled) || c.Port != 0 {
 		t.Errorf("after cancelling: %+v, %v", c, err)
 	}
 }

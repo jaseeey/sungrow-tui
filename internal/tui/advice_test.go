@@ -232,7 +232,7 @@ func TestBatteryOutlookForgetsCommands(t *testing.T) {
 }
 
 func TestReadingsLeadToTheBatterySize(t *testing.T) {
-	if _, cmd := NewModel(&sg.Reader{}, config.Default()).Update(metricsMsg{m: flowMetrics(0, 0, 0, 0)}); cmd == nil {
+	if _, cmd := NewModel(Source{Inverter: &sg.Reader{}}, config.Default()).Update(metricsMsg{m: flowMetrics(0, 0, 0, 0)}); cmd == nil {
 		t.Error("the battery's size is never read")
 	}
 }
@@ -240,7 +240,7 @@ func TestReadingsLeadToTheBatterySize(t *testing.T) {
 func TestDashboardSettingsAreUsed(t *testing.T) {
 	cfg := config.Default()
 	cfg.Dashboard = config.Dashboard{Morning: "05:45", ImportAlertW: 750}
-	if m := NewModel(nil, cfg); m.morning.Format("15:04") != "05:45" || m.importAlertW != 750 {
+	if m := NewModel(Source{}, cfg); m.morning.Format("15:04") != "05:45" || m.importAlertW != 750 {
 		t.Errorf("morning %v, import alert %v", m.morning, m.importAlertW)
 	}
 }

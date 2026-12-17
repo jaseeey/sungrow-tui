@@ -13,9 +13,12 @@ import (
 )
 
 const (
-	forecastEvery     = time.Hour
+	forecastEvery     = 15 * time.Minute // which is how often the current weather changes
 	forecastRetry     = 5 * time.Minute
-	forecastKeep      = 6 * time.Hour // how long an old forecast is shown when there is no new one
+	daemonEvery       = time.Minute      // as asking a daemon costs nothing
+	daemonRetry       = 10 * time.Second // it has no forecast yet when it has only just started
+	forecastKeep      = 6 * time.Hour    // how long an old forecast is shown when there is no new one
+	currentKeep       = time.Hour
 	forecastTextWidth = 32
 	forecastWidth     = forecastTextWidth + 6
 )
@@ -44,7 +47,7 @@ type forecastMsg struct {
 func (m model) refreshForecast() (model, tea.Cmd) {
 	f := &m.forecast
 	now, hasReading := time.Now().Round(0), m.lastErr == nil && m.metrics.Valid["pv_today_kwh"]
-	isFirst := hasReading && !f.hasLearned // no need to wait an hour when the inverter was offline at first
+	isFirst := hasReading && !f.hasLearned // no need to wait when the inverter was offline at first
 	if f.service == nil || now.Before(f.due) && !isFirst {
 		return m, nil
 	}
@@ -66,13 +69,21 @@ func (m model) refreshForecast() (model, tea.Cmd) {
 
 func (m model) forecasted(msg forecastMsg) model {
 	f, now := &m.forecast, time.Now().Round(0)
+	if errors.Is(msg.err, forecast.ErrOff) {
+		m.forecast = solarForecast{}
+		return m
+	}
 	f.err = msg.err
 	if len(msg.outlook.Days) > 0 {
 		f.outlook, f.updatedAt = msg.outlook, now
 	}
-	f.due = now.Add(forecastEvery)
+	every, retry := forecastEvery, forecastRetry
+	if m.recorded.source != nil {
+		every, retry = daemonEvery, daemonRetry
+	}
+	f.due = now.Add(every)
 	if msg.err != nil {
-		f.due = now.Add(forecastRetry)
+		f.due = now.Add(retry)
 	}
 	return m
 }
@@ -88,12 +99,12 @@ func (m model) drawForecast(c canvas, l layout) {
 		return
 	}
 	hasIcon := width >= forecastWidth+iconWidth+2 && height >= 9
-	width, rows := forecastWidth, [3]int{1, 2, 3}
+	width, rows := forecastWidth, [4]int{0, 1, 2, 3}
 	switch {
 	case hasIcon:
-		width, height, rows = width+iconWidth+2, 9, [3]int{2, 4, 6}
+		width, height, rows = width+iconWidth+2, 9, [4]int{2, 3, 4, 6}
 	case height >= 7:
-		height, rows = 7, [3]int{2, 3, 4}
+		height, rows = 7, [4]int{1, 2, 3, 5}
 	default:
 		height = 5
 	}
@@ -113,18 +124,24 @@ func (m model) drawForecast(c canvas, l layout) {
 		}
 		left += iconWidth + 2
 	}
+	row := func(y int, label, weather, value string, color lipgloss.Color) {
+		c.text(left, corner.y+y, label, dimColor)
+		c.text(left+10, corner.y+y, weather, color)
+		c.text(left+forecastTextWidth-len([]rune(value)), corner.y+y, value, color)
+	}
+	if rows[0] > 0 { // which the smallest box has no room for
+		weather, temperature := m.currentWeather()
+		row(rows[0], "Now", weather, temperature, textColor)
+	}
 	for i, label := range []string{"Today", "Tomorrow"} {
 		at, rowColor := now.AddDate(0, 0, i), textColor
-		if isWarning && at.Equal(judged) {
+		if isWarning && isSameDay(judged, at) {
 			rowColor = solarColor
 		}
-		y := corner.y + rows[i]
 		weather, energy := m.forecastText(at)
-		c.text(left, y, label, dimColor)
-		c.text(left+10, y, weather, rowColor)
-		c.text(left+forecastTextWidth-len([]rune(energy)), y, energy, rowColor)
+		row(rows[i+1], label, weather, energy, rowColor)
 	}
-	c.text(left, corner.y+rows[2], message, color)
+	c.text(left, corner.y+rows[3], message, color)
 }
 
 // forecastMessage says whether the next day of solar covers what the home uses in a day. When it does not, the battery
@@ -141,9 +158,9 @@ func (m model) forecastMessage(now time.Time) (message string, isWarning bool) {
 		return "Getting the forecast…", false
 	case !f.outlook.HasSolar:
 		return "Learning what your panels make", false
-	case f.outlook.TypicalUseKWh == 0:
+	case f.outlook.UseOn(day) == 0:
 		return "Learning what your home uses", false
-	case day.SolarKWh >= f.outlook.TypicalUseKWh:
+	case day.SolarKWh >= f.outlook.UseOn(day):
 		return "Enough solar for a typical day", false
 	case m.metrics.Valid["battery_soc_percent"]:
 		return "Solar may not refill the battery", true
@@ -151,15 +168,13 @@ func (m model) forecastMessage(now time.Time) (message string, isWarning bool) {
 	return "Solar may not cover your use", true
 }
 
-// dayToJudge is a moment in the next day of solar that the battery has to last until, which is today before the morning.
+// dayToJudge is a moment in the next day of solar that the battery has to last until.
 func (m model) dayToJudge(now time.Time) time.Time {
 	if zone := m.forecast.outlook.Zone; zone != nil {
 		now = now.In(zone)
 	}
-	if nextTimeOfDay(now, m.morning).Day() == now.Day() {
-		return now
-	}
-	return now.AddDate(0, 0, 1)
+	returns, _ := m.solarReturns(now)
+	return returns
 }
 
 func (m model) forecastOn(at time.Time) (forecast.Day, bool) {
@@ -167,6 +182,14 @@ func (m model) forecastOn(at time.Time) (forecast.Day, bool) {
 		return forecast.Day{}, false
 	}
 	return m.forecast.outlook.On(at)
+}
+
+func (m model) currentWeather() (weather, temperature string) {
+	now := m.forecast.outlook.Now
+	if now == nil || time.Since(m.forecast.updatedAt) > currentKeep {
+		return "—", ""
+	}
+	return now.String(), fmt.Sprintf("%.0f °C", now.TemperatureC)
 }
 
 func (m model) forecastText(at time.Time) (weather, energy string) {
@@ -189,9 +212,18 @@ func (m model) forecastLines() []labeled {
 	if f.outlook.Place != "" {
 		lines[0].value = f.outlook.Place + " (Open-Meteo)"
 	}
+	weather, temperature := m.currentWeather()
+	lines = append(lines, labeled{"Weather now", strings.TrimSpace(weather + "  " + temperature)})
 	for i, label := range []string{"Today", "Tomorrow"} {
 		weather, energy := m.forecastText(time.Now().AddDate(0, 0, i))
 		lines = append(lines, labeled{label, strings.TrimSpace(weather + "  " + energy)})
+	}
+	now := time.Now()
+	if day, _ := f.outlook.On(now); day.HasSun() {
+		lines = append(lines, labeled{"Sun today", day.Sunrise.In(now.Location()).Format("15:04") + " to " + day.Sunset.In(now.Location()).Format("15:04")})
+	}
+	if at, isFromSun := m.solarReturns(now); isFromSun {
+		lines = append(lines, labeled{"Solar takes over", "about " + at.Format("Mon 15:04")})
 	}
 	if f.outlook.TypicalUseKWh > 0 {
 		lines = append(lines, labeled{"Typical use", fmt.Sprintf("%.0f kWh a day", f.outlook.TypicalUseKWh)})

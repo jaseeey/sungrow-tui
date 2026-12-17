@@ -29,7 +29,7 @@ func TestMorningTime(t *testing.T) {
 	if at, err := defaultDashboard().MorningTime(); err != nil || at.Hour() != 7 || at.Minute() != 0 {
 		t.Errorf("default morning = %v, %v", at, err)
 	}
-	for _, bad := range []string{"", "7am", "25:00"} {
+	for _, bad := range []string{"7am", "25:00"} {
 		if _, err := (Dashboard{Morning: bad}).MorningTime(); err == nil {
 			t.Errorf("%q should be rejected", bad)
 		}

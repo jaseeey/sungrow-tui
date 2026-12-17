@@ -104,7 +104,7 @@ func (m model) layout() layout {
 // too small to spare the rows.
 func (m model) drawToolbar(c canvas, message string, color lipgloss.Color) {
 	width := len(c[0])
-	title := fmt.Sprintf("Sungrow %s (unit %d)", m.host, m.unitID)
+	title := "Sungrow " + m.name
 	status, detail, statusColor := m.connectionText()
 	statusWidth := utf8.RuneCountInString(status + detail)
 	if !hasToolbarBox(width, len(c)) {
@@ -127,11 +127,15 @@ func hasToolbarBox(width, height int) bool {
 
 // connectionText is the state of the connection, with its color, and when the readings are from.
 func (m model) connectionText() (status, detail string, color lipgloss.Color) {
+	at := m.metrics.Timestamp // a daemon passes on a reading that it made a while ago
+	if at.IsZero() {
+		at = m.lastUpdate
+	}
 	switch {
 	case m.isLive():
-		return "● live", "  " + m.lastUpdate.Format(time.TimeOnly), batteryColor
+		return "● live", "  " + at.Format(time.TimeOnly), batteryColor
 	case !m.lastUpdate.IsZero():
-		return "○ offline", "  last reading " + m.lastUpdate.Format(time.TimeOnly), errorColor
+		return "○ offline", "  last reading " + at.Format(time.TimeOnly), errorColor
 	case m.lastErr != nil:
 		return "○ offline", "  no reading yet", errorColor
 	}
@@ -425,6 +429,9 @@ func (m model) drawKeys(c canvas) {
 		keys = append(keys, labeled{"a", "animate"})
 	} else {
 		keys = append(keys, labeled{"a", "pause"})
+	}
+	if m.recorded.source != nil && !m.showDetails && m.layout().graphHeight > 0 {
+		keys = append(keys, labeled{"g", "graph"})
 	}
 	x, y := 0, len(c)-1
 	if hasToolbarBox(len(c[0]), len(c)) {

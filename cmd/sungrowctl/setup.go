@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"unicode"
 
 	"sungrow-manager/internal/config"
+	"sungrow-manager/internal/daemon"
 	"sungrow-manager/internal/discover"
 	"sungrow-manager/internal/forecast"
 )
@@ -31,6 +34,7 @@ type setup struct {
 	readSerial    func(host string) (string, error)
 	places        func(town string) ([]forecast.Place, error)
 	here          func() (forecast.Place, error)
+	checkDaemon   func(config.Daemon) error
 }
 
 func runSetup(args []string) error {
@@ -66,6 +70,9 @@ func runSetup(args []string) error {
 		readSerial:    func(host string) (string, error) { return discover.ReadSerial(host, c.Port, c.UnitID) },
 		places:        forecast.Places,
 		here:          forecast.Here,
+		checkDaemon: func(d config.Daemon) error {
+			return daemon.NewClient(d.HostPort(), d.Password, c.Timeout).Check()
+		},
 	}
 	changes, err := s.ask(saved)
 	if err != nil {
@@ -85,22 +92,33 @@ func runSetup(args []string) error {
 		return err
 	}
 	fmt.Printf("\nSaved to %s\n", path)
-	for _, name := range []string{"SUNGROW_HOST", "SUNGROW_PORT", "SUNGROW_UNIT", "SUNGROW_LOCATION"} {
+	for _, name := range []string{"SUNGROW_HOST", "SUNGROW_PORT", "SUNGROW_UNIT", "SUNGROW_LOCATION", "SUNGROW_DAEMON", "SUNGROW_DAEMON_PASSWORD"} {
 		if os.Getenv(name) != "" {
 			fmt.Printf("%s is set on this computer and is used instead of what the file says.\n", name)
 		}
 	}
-	command := "sungrowctl dash"
+	var option string
 	if *configPath != "" {
-		command += fmt.Sprintf(" --config %q", path)
+		option = fmt.Sprintf(" --config %q", path)
 	}
-	fmt.Printf("Run '%s' to open the dashboard.\n", command)
+	if c, err := config.LoadYAML(path); err == nil && c.Daemon.Address == config.ThisComputer {
+		fmt.Printf("Run 'sungrowctl serve%s' to start the daemon, or see the README to have it always running. On your other computers, run\n", option)
+		address := "this computer's address"
+		if _, port, err := net.SplitHostPort(c.Daemon.HostPort()); err == nil && c.Daemon.Listen != "" {
+			address += ", followed by :" + port
+		}
+		fmt.Printf("setup and enter %s, with this password: %s\n", address, c.Daemon.Password)
+	}
+	fmt.Printf("Run 'sungrowctl dash%s' to open the dashboard.\n", option)
 	return nil
 }
 
 // ask returns what to change in the saved settings.
 func (s setup) ask(saved config.Config) ([]config.Change, error) {
-	var changes []config.Change
+	changes, err := s.askDaemon(saved.Daemon)
+	if err != nil || isElsewhere(saved.Daemon, changes) {
+		return changes, err
+	}
 	host, err := s.askHost(saved.Host)
 	if err != nil {
 		return nil, err
@@ -116,6 +134,87 @@ func (s setup) ask(saved config.Config) ([]config.Change, error) {
 		changes = append(changes, config.Change{Path: []string{"forecast", "location"}, Value: location, Comment: &name})
 	}
 	return changes, nil
+}
+
+// askDaemon asks whether a daemon reads the inverter, here or on another computer.
+func (s setup) askDaemon(current config.Daemon) ([]config.Change, error) {
+	s.say("A daemon on a computer that is always on can record the inverter and learn from it. It is optional.")
+	isHere, choices := current.Address == config.ThisComputer, "[y/N]"
+	if isHere {
+		choices = "[Y/n]"
+	}
+	answer, err := s.read("Run the daemon on this computer? " + choices + " ")
+	if err != nil {
+		return nil, err
+	}
+	if isYes(answer) || isHere && answer == "" {
+		next := current
+		next.Address = config.ThisComputer
+		if next.Validate() != nil {
+			next.Password = rand.Text()
+		}
+		return daemonChanges(current, next), nil
+	}
+	prompt := "Address of a daemon on another computer (Enter for none): "
+	if current.Address != "" && !isHere {
+		prompt = fmt.Sprintf("Address of a daemon on another computer (- for none, Enter to keep %s): ", current.Address)
+	}
+	for {
+		next := current
+		answer, err := s.read(prompt)
+		if err != nil {
+			return nil, err
+		}
+		if answer == "" && !isHere {
+			return nil, nil
+		}
+		if answer == "" || answer == "-" {
+			next.Address = ""
+			return daemonChanges(current, next), nil
+		}
+		next.Address = answer
+		password, err := s.read("Its password, which setup showed on that computer: ")
+		if err != nil {
+			return nil, err
+		}
+		if password != "" {
+			next.Password = password
+		}
+		if err = s.checkDaemon(next); err == nil {
+			s.say("The daemon answers.")
+			return daemonChanges(current, next), nil
+		}
+		s.say("%v", err)
+		answer, err = s.read("Use it anyway? [y/N] ")
+		if err != nil {
+			return nil, err
+		}
+		if isYes(answer) {
+			return daemonChanges(current, next), nil
+		}
+	}
+}
+
+func daemonChanges(before, after config.Daemon) []config.Change {
+	var changes []config.Change
+	if after.Address != before.Address {
+		changes = append(changes, config.Change{Path: []string{"daemon", "address"}, Value: after.Address})
+	}
+	if after.Password != before.Password {
+		changes = append(changes, config.Change{Path: []string{"daemon", "password"}, Value: after.Password})
+	}
+	return changes
+}
+
+// isElsewhere reports whether another computer runs the daemon, which then has the inverter's address and the town.
+func isElsewhere(saved config.Daemon, changes []config.Change) bool {
+	address := saved.Address
+	for _, c := range changes {
+		if c.Path[1] == "address" {
+			address = c.Value.(string)
+		}
+	}
+	return address != "" && address != config.ThisComputer
 }
 
 func (s setup) askHost(current string) (string, error) {

@@ -1,0 +1,18 @@
+[Unit]
+Description=Sungrow inverter recorder
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+LoadCredential=config.yaml:/etc/sungrow-manager/config.yaml
+ExecStart=/usr/local/bin/sungrowctl serve --config %d/config.yaml
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+StateDirectory=sungrow-manager
+StateDirectoryMode=0700
+ProtectHome=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

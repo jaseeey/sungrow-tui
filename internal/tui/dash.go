@@ -8,7 +8,6 @@ import (
 
 	"sungrow-manager/internal/config"
 	"sungrow-manager/internal/control"
-	"sungrow-manager/internal/forecast"
 	sg "sungrow-manager/internal/sungrow"
 )
 
@@ -27,10 +26,23 @@ type metricsMsg struct {
 	took time.Duration
 }
 
+// Inverter is where the readings come from: the inverter itself or a daemon that reads it.
+type Inverter interface {
+	ReadMetrics() (sg.Metrics, error)
+	ReadBattery() (sg.Battery, error)
+}
+
+// Source is where a dashboard gets its data. The forecast and the history are optional.
+type Source struct {
+	Name     string // shown in the toolbar
+	Inverter Inverter
+	Forecast forecaster
+	History  recorder
+}
+
 type model struct {
-	reader   *sg.Reader
-	host     string
-	unitID   uint8
+	reader   Inverter
+	name     string
 	interval time.Duration
 	timeout  time.Duration
 
@@ -48,6 +60,8 @@ type model struct {
 	batteryInfoTried time.Time
 	lastControlled   time.Time // when the battery was last seen following a command
 	morning          time.Time // only the time of day counts
+	isMorningFixed   bool      // the user chose it, so it does not follow the sun
+	trend            sunTrend
 	importAlertW     float64
 
 	phase       [nodeCount]float64 // how far the arrows on each line have moved, in cells
@@ -56,20 +70,24 @@ type model struct {
 
 	battery  batteryControl
 	forecast solarForecast
+	recorded recordings
 }
 
-func NewModel(reader *sg.Reader, cfg config.Config) model {
+func NewModel(source Source, cfg config.Config) model {
 	morning, _ := cfg.Dashboard.MorningTime() // checked when the command starts
 	return model{
-		reader:   reader,
-		host:     cfg.Host,
-		unitID:   cfg.UnitID,
+		reader:   source.Inverter,
+		name:     source.Name,
 		interval: cfg.Interval,
 		timeout:  cfg.Timeout,
 		fetching: true, // Init starts the first read
 
-		morning:      morning,
-		importAlertW: float64(cfg.Dashboard.ImportAlertW),
+		morning:        morning,
+		isMorningFixed: cfg.Dashboard.Morning != "",
+		importAlertW:   float64(cfg.Dashboard.ImportAlertW),
+
+		forecast: solarForecast{service: source.Forecast},
+		recorded: recordings{source: source.History},
 	}
 }
 
@@ -113,6 +131,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.isPaused = !m.isPaused
 		case "d", "D":
 			m.showDetails = !m.showDetails
+		case "g", "G":
+			return m.nextSpan()
 		}
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -140,7 +160,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		next, readBattery := m.record().readBatteryInfo()
 		next, refresh := next.refreshForecast()
-		return next, tea.Batch(readBattery, refresh)
+		next, refreshGraph := next.refreshRecorded()
+		return next, tea.Batch(readBattery, refresh, refreshGraph)
+	case recordedMsg:
+		return m.gotRecorded(msg), nil
 	case forecastMsg:
 		return m.forecasted(msg), nil
 	case batteryInfoMsg:
@@ -177,15 +200,11 @@ func (m model) advanceArrows() model {
 	return m
 }
 
-// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil, and the
-// forecast is when service is.
-func RunDashboard(reader *sg.Reader, cfg config.Config, controller *control.Controller, service *forecast.Service) error {
-	m := NewModel(reader, cfg)
+// RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil.
+func RunDashboard(source Source, cfg config.Config, controller *control.Controller) error {
+	m := NewModel(source, cfg)
 	if controller != nil { // a nil pointer in the interface would not be nil
 		m.battery.controller = controller
-	}
-	if service != nil {
-		m.forecast.service = service
 	}
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	_, err := p.Run()

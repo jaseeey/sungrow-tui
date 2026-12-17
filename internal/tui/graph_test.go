@@ -143,14 +143,14 @@ func TestGraphKeepsItsShapeWhileRolling(t *testing.T) {
 
 func TestGraphWindow(t *testing.T) {
 	for interval, want := range map[time.Duration]time.Duration{2 * time.Second: 10 * time.Minute, time.Minute: time.Hour} {
-		if got := (model{interval: interval}).graphWindow(); got != want {
+		if got := (model{interval: interval}).liveWindow(); got != want {
 			t.Errorf("window for a reading every %v = %v, want %v", interval, got, want)
 		}
 	}
 }
 
 func TestHistoryRecordsReadings(t *testing.T) {
-	var m tea.Model = NewModel(nil, config.Default())
+	var m tea.Model = NewModel(Source{}, config.Default())
 	m, _ = m.Update(metricsMsg{err: errors.New("offline")})
 	if got := len(m.(model).history); got != 0 {
 		t.Errorf("a failure before the first reading left %d samples", got)
@@ -253,7 +253,7 @@ func TestGraphLegendHasAMargin(t *testing.T) {
 
 func TestGraphLegend(t *testing.T) {
 	want := "● Solar   ● Battery   ● Grid   ● Home   ● Battery level   below 0: charging, exporting"
-	next, _ := NewModel(nil, config.Default()).Update(tea.WindowSizeMsg{Width: 100, Height: graphMinWindowHeight})
+	next, _ := NewModel(Source{}, config.Default()).Update(tea.WindowSizeMsg{Width: 100, Height: graphMinWindowHeight})
 	if view := next.View(); !strings.Contains(view, want) {
 		t.Errorf("before the first reading:\n%s", view)
 	}

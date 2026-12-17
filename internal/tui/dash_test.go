@@ -23,7 +23,7 @@ func flowMetrics(pv, load, export, battery float64) sg.Metrics {
 }
 
 func showing(metrics sg.Metrics) model {
-	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{m: metrics})
+	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{m: metrics})
 	return next.(model)
 }
 
@@ -151,7 +151,7 @@ func TestViewShowsTodaysEnergy(t *testing.T) {
 }
 
 func TestMissingReadingsAreNotShownAsZero(t *testing.T) {
-	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
+	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
 	for _, m := range []model{next.(model), press(next.(model), "d"), showing(sg.Metrics{})} {
 		view := m.View()
 		if strings.Contains(view, "0 W") || strings.Contains(view, "0.0") || strings.Contains(view, "0%") ||
@@ -188,7 +188,7 @@ func TestOldReadingIsNotLive(t *testing.T) {
 }
 
 func TestSlowReadsStayLive(t *testing.T) {
-	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000), took: 25 * time.Second})
+	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000), took: 25 * time.Second})
 	m := next.(model)
 	m.lastUpdate = time.Now().Add(-27 * time.Second)
 	if !m.isLive() {
@@ -201,7 +201,7 @@ func TestSlowReadsStayLive(t *testing.T) {
 }
 
 func TestGoodReadRecoversFromFailure(t *testing.T) {
-	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
+	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New("inverter offline")})
 	next, _ = next.Update(metricsMsg{m: flowMetrics(8000, 2000, 1000, -5000)})
 	if view := next.View(); !strings.Contains(view, "● live") || strings.Contains(view, "inverter offline") {
 		t.Errorf("view:\n%s", view)
@@ -421,7 +421,7 @@ func TestOutOfRangeBatteryLevel(t *testing.T) {
 
 func TestLongErrorsAreReadable(t *testing.T) {
 	long := strings.Repeat("cannot connect ", 10) + "refused"
-	next, _ := NewModel(nil, config.Default()).Update(metricsMsg{err: errors.New(long)})
+	next, _ := NewModel(Source{}, config.Default()).Update(metricsMsg{err: errors.New(long)})
 	if view := next.View(); !strings.Contains(view, "…") {
 		t.Errorf("nothing shows that the error is cut off:\n%s", view)
 	}
@@ -453,7 +453,7 @@ func TestViewFitsTheTerminal(t *testing.T) {
 	cfg.Host = strings.Repeat("inverter.", 12)
 	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 77, Height: 23}, {Width: 77, Height: 22}, {Width: 76, Height: 23}, {Width: 50, Height: 12}} {
 		for _, key := range []string{"", "d"} {
-			next, _ := NewModel(nil, cfg).Update(metricsMsg{m: metrics})
+			next, _ := NewModel(Source{}, cfg).Update(metricsMsg{m: metrics})
 			next, _ = next.Update(size)
 			view := press(next.(model), key).View()
 			if lipgloss.Width(view) > size.Width || lipgloss.Height(view) > size.Height {
@@ -479,7 +479,7 @@ func TestFormatPower(t *testing.T) {
 }
 
 func TestPollsDoNotOverlap(t *testing.T) {
-	var m tea.Model = NewModel(nil, config.Default())
+	var m tea.Model = NewModel(Source{}, config.Default())
 	refresh := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}
 	if _, cmd := m.Update(refresh); cmd != nil {
 		t.Error("refresh started a second read while the first was running")

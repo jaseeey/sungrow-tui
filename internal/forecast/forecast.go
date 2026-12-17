@@ -23,6 +23,9 @@ const (
 	midnightSlop = 70 * time.Minute // the inverter's clock may ignore daylight saving, so its counters may reset this far from midnight
 )
 
+// ErrOff reports that no location is set, so there is no forecast.
+var ErrOff = errors.New("no location is set for the forecast")
+
 // ErrLocation reports that the location is not a known place. Errors leave out the location itself.
 var ErrLocation = errors.New("cannot find the forecast location: use a town with its full state or country, or a latitude and longitude")
 
@@ -35,18 +38,52 @@ type Reading struct {
 
 // Day is what to expect of one day.
 type Day struct {
-	Date     string // in the location's time zone, as YYYY-MM-DD
-	Weather  Weather
-	SolarKWh float64
+	Date        string // in the location's time zone, as YYYY-MM-DD
+	Weather     Weather
+	SolarKWh    float64
+	Sunrise     time.Time
+	Sunset      time.Time
+	Sunlight    []Point // in W/m²
+	Temperature []Point // in °C
+	Curve       []Point // what the panels should make through the day, or empty when that is not known yet
+	Use         []Point // what the home should use through the day, or empty when only TypicalUseKWh is known
+	UseKWh      float64
 }
 
 // Outlook is the forecast for the next few days, starting with today.
 type Outlook struct {
 	Place         string
 	Zone          *time.Location
+	Now           *Current // nil when it is not known
 	Days          []Day
 	HasSolar      bool    // false until the app has seen what the panels make
 	TypicalUseKWh float64 // what the home uses in a day, or zero when it is not known yet
+}
+
+// outlookFields has the fields of an Outlook without its methods.
+type outlookFields Outlook
+
+type outlookJSON struct {
+	outlookFields
+	Zone int // seconds east of UTC
+}
+
+func (o Outlook) MarshalJSON() ([]byte, error) {
+	out := outlookJSON{outlookFields: outlookFields(o)}
+	if o.Zone != nil {
+		_, out.Zone = time.Now().In(o.Zone).Zone()
+	}
+	return json.Marshal(out)
+}
+
+func (o *Outlook) UnmarshalJSON(b []byte) error {
+	var in outlookJSON
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*o = Outlook(in.outlookFields)
+	o.Zone = time.FixedZone("", in.Zone)
+	return nil
 }
 
 // On returns the forecast for the day that a moment falls on.
@@ -61,6 +98,14 @@ func (o Outlook) On(at time.Time) (Day, bool) {
 		}
 	}
 	return Day{}, false
+}
+
+// UseOn is what the home should use in a day, or zero when that is not known yet.
+func (o Outlook) UseOn(day Day) float64 {
+	if day.UseKWh > 0 {
+		return day.UseKWh
+	}
+	return o.TypicalUseKWh
 }
 
 // memory is what is kept between runs.
@@ -183,7 +228,7 @@ func (s *Service) outlook(sky sky, now time.Time) Outlook {
 			hours += h
 		}
 	}
-	o := Outlook{Place: s.memory.Place.Name, Zone: sky.zone, HasSolar: sun >= minSun}
+	o := Outlook{Place: s.memory.Place.Name, Zone: sky.zone, Now: sky.now, HasSolar: sun >= minSun}
 	if hours > 0 {
 		o.TypicalUseKWh = used / hours * 24
 	}
@@ -197,8 +242,10 @@ func (s *Service) outlook(sky sky, now time.Time) Outlook {
 		if r, isKnown := s.memory.Days[day.Date]; isKnown {
 			from, made = r.At, r.SolarKWh
 		}
+		day.Sunlight, day.Temperature = sky.curve(midnight, 1), sky.temperatures(midnight)
 		if o.HasSolar {
 			day.SolarKWh = made + solar/sun*sky.sunBetween(from, midnight.AddDate(0, 0, 1))
+			day.Curve = sky.curve(midnight, solar/sun)
 		}
 		o.Days = append(o.Days, day)
 	}

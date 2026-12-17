@@ -27,7 +27,8 @@ func forecasting(today, tomorrow forecast.Day, use float64) model {
 	now := time.Now()
 	today.Date, tomorrow.Date = now.Format("2006-01-02"), now.AddDate(0, 0, 1).Format("2006-01-02")
 	return m.forecasted(forecastMsg{outlook: forecast.Outlook{Place: "Springfield, Illinois, US", Zone: time.Local,
-		Days: []forecast.Day{today, tomorrow}, HasSolar: true, TypicalUseKWh: use}})
+		Days: []forecast.Day{today, tomorrow}, HasSolar: true, TypicalUseKWh: use,
+		Now: &forecast.Current{Weather: 3, TemperatureC: -12}}})
 }
 
 func TestForecastJudgesTheNextDayOfSolar(t *testing.T) {
@@ -93,7 +94,7 @@ func TestForecastFitsBetweenTheBoxes(t *testing.T) {
 	}
 }
 
-func TestForecastIsFetchedHourlyWithTheReading(t *testing.T) {
+func TestForecastIsFetchedWithTheReading(t *testing.T) {
 	f := &fakeForecaster{}
 	m := showing(flowMetrics(0, 0, 0, 0))
 	m.forecast.service = f
@@ -135,7 +136,7 @@ func TestDetailsShowTheForecast(t *testing.T) {
 
 func TestForecastLearnsFromTheFirstReading(t *testing.T) {
 	f := &fakeForecaster{}
-	m := NewModel(nil, config.Default())
+	m := NewModel(Source{}, config.Default())
 	m.forecast.service = f
 	next, cmd := m.Update(metricsMsg{err: errors.New("inverter offline")})
 	if cmd == nil {
@@ -161,7 +162,7 @@ func TestForecastUsesTheTimeAtTheLocation(t *testing.T) {
 	m := forecasting(forecast.Day{}, forecast.Day{}, 45)
 	m.forecast.outlook.Zone = time.FixedZone("", 10*3600)
 	afternoon := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC) // 16:00 there
-	if judged := m.dayToJudge(afternoon); judged.Sub(afternoon) != 24*time.Hour {
+	if judged := m.dayToJudge(afternoon); judged.Format("2006-01-02") != "2026-12-18" {
 		t.Errorf("judged %v", judged)
 	}
 }
@@ -176,5 +177,19 @@ func TestForecastWarningColorsTheFrame(t *testing.T) {
 		if got := c[l.top][l.width-1].color; got != want {
 			t.Errorf("%v kWh: frame is %q, want %q", solar, got, want)
 		}
+	}
+}
+
+func TestForecastShowsTheWeatherNow(t *testing.T) {
+	m := forecasting(forecast.Day{SolarKWh: 80}, forecast.Day{SolarKWh: 80}, 45)
+	for _, size := range [][2]int{{150, 72}, {120, 46}} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		if view := next.View(); !strings.Contains(view, "Now") || !strings.Contains(view, "Cloudy") || !strings.Contains(view, "-12 °C") {
+			t.Errorf("%v: the weather now is missing:\n%s", size, view)
+		}
+	}
+	m.forecast.updatedAt = time.Now().Add(-currentKeep - time.Minute)
+	if weather, _ := m.currentWeather(); weather != "—" {
+		t.Errorf("old weather still shows as %q", weather)
 	}
 }
