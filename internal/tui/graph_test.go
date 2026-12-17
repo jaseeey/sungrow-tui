@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +47,76 @@ func TestGraphLayersFilledAreas(t *testing.T) {
 	c := newCanvas(100, 15) // 12 rows of plot, so one for each kilowatt from 8 to -4
 	drawGraph(c, 0, 15, h, 10*time.Minute, model{}.nodes())
 	for y, want := range map[int]lipgloss.Color{3: solarColor, 5: solarColor, 8: homeColor, 10: gridColor, 12: batteryColor} {
-		if got := c[y][50]; got.color != want || got.r <= brailleBlank {
-			t.Errorf("row %d is %q in color %q, want color %q", y, got.r, got.color, want)
+		if got := c[y][50]; got != (cell{'⣿', want}) {
+			t.Errorf("row %d is %q in color %q, want it solid in color %q", y, got.r, got.color, want)
+		}
+	}
+}
+
+func TestGraphColorsACellByItsLargestArea(t *testing.T) {
+	// 12 rows of 4 dots for 12 kW, so 3800 W ends one dot below the top of its cell.
+	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 12000, home: 3800})
+	c := newCanvas(100, 15)
+	drawGraph(c, 0, 15, h, 10*time.Minute, model{}.nodes())
+	if top, above := c[10][50].color, c[9][50].color; top != homeColor || above != solarColor {
+		t.Errorf("colors = %q below %q, want home %q below solar %q", top, above, homeColor, solarColor)
+	}
+}
+
+func TestGraphKeepsNearlyEqualAreasInOrder(t *testing.T) {
+	h := steady(noon, 10*time.Minute, [nodeCount]float64{home: 1500})
+	for i := range h {
+		noise := float64(i*37%101 - 50)
+		h[i].watts[grid], h[i].watts[battery] = noise, 1500-noise
+	}
+	c := newCanvas(100, 21)
+	drawGraph(c, 0, 21, h, 10*time.Minute, model{}.nodes())
+	for x := graphLabelWidth; x < 95; x++ {
+		if got := c[10][x]; got != (cell{'⣿', homeColor}) {
+			t.Fatalf("column %d is %q in color %q, want it solid in color %q", x, got.r, got.color, homeColor)
+		}
+	}
+}
+
+func TestGraphShowsASmallLoadBesideLargeFlows(t *testing.T) {
+	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000, home: 800, battery: -4500, grid: -3000})
+	for height := 10; height < 40; height++ { // from where 800 W is more than one dot
+		c := newCanvas(100, height)
+		drawGraph(c, 0, height, h, 10*time.Minute, model{}.nodes())
+		isShown := false
+		for _, row := range c[2 : height-1] {
+			isShown = isShown || row[50].color == homeColor
+		}
+		if !isShown {
+			t.Errorf("home use is not on a graph of %d rows", height)
+		}
+	}
+}
+
+func TestGraphHasGuides(t *testing.T) {
+	h := steady(noon, 5*time.Minute, [nodeCount]float64{solar: 11500, battery: -5500})
+	for height, want := range map[int][]string{
+		7:  {"12 kW", "0", "-6 kW"},
+		21: {"12 kW", "10 kW", "5 kW", "0", "-6 kW"}, // -5 kW is too close to the end
+		57: {"12 kW", "10 kW", "8 kW", "6 kW", "4 kW", "2 kW", "0", "-2 kW", "-4 kW", "-6 kW"},
+	} {
+		c := newCanvas(100, height)
+		drawGraph(c, 0, height, h, 10*time.Minute, model{}.nodes())
+		var labels []string
+		for _, row := range strings.Split(c.String(), "\n")[2 : height-1] {
+			cells := []rune(row)
+			label := strings.TrimSpace(string(cells[:graphLabelWidth]))
+			if label == "" {
+				continue
+			}
+			labels = append(labels, label)
+			isGuide := label != "0" && len(labels) > 1 && label != want[len(want)-1]
+			if got := cells[graphLabelWidth+10] == '┈'; got != isGuide {
+				t.Errorf("%d rows: guide beside %q = %v, want %v", height, label, got, isGuide)
+			}
+		}
+		if !slices.Equal(labels, want) {
+			t.Errorf("%d rows: labels = %q, want %q", height, labels, want)
 		}
 	}
 }
@@ -238,7 +307,7 @@ func TestGraphKeepsTheZeroLineAndBatteryLevelClear(t *testing.T) {
 	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000, home: 8000})
 	c := newCanvas(100, 13)
 	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
-	if got := c[7][50]; got.color != textColor || got.r <= brailleBlank {
+	if got := c[7][50]; got.color != textColor || got.r <= brailleBlank || got.r == '⣿' {
 		t.Errorf("battery level is hidden behind solar: %q in %q", got.r, got.color)
 	}
 	h = steady(noon, 10*time.Minute, [nodeCount]float64{})

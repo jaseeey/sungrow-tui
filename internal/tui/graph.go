@@ -7,8 +7,6 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 const (
@@ -109,11 +107,8 @@ func drawGraph(c canvas, top, height int, h history, window time.Duration, nodes
 		power[n] = p.series(h, func(s sample) float64 { return s.watts[n] / 1000 })
 	}
 	p.fill(power, nodes)
-	for _, n := range []node{battery, grid, solar, home} { // the last is on top where lines cross
-		p.line(power[n], nodes[n].color)
-	}
 	// 100% is drawn level with the highest power and 0% with none.
-	p.line(p.series(h, func(s sample) float64 { return min(max(s.percent, 0), 100) / 100 * p.high }), textColor)
+	p.overlay(p.series(h, func(s sample) float64 { return min(max(s.percent, 0), 100) / 100 * p.high }))
 	p.draw(c, top+2)
 	drawTimes(c, top+height-1, p)
 }
@@ -152,7 +147,6 @@ type plot struct {
 	start     time.Time
 	window    time.Duration
 	columns   []int // the column of dots that each sample falls in, negative when it has left the graph
-	offset    int   // the first column, counted on a fixed grid in time so that the graph moves without changing shape
 }
 
 // newPlot scales a plot to the samples, with the newest at the right edge.
@@ -160,10 +154,11 @@ func newPlot(width, height int, h history, window time.Duration) plot {
 	latest := h[len(h)-1].at
 	p := plot{cells: newCanvas(width, height), high: 1, start: latest.Add(-window), window: window}
 	perColumn := int64(window) / int64(2*width)
-	p.offset = int(latest.UnixNano()/perColumn) - 2*width + 1
+	// Columns are counted on a fixed grid in time, so that the graph moves without changing shape.
+	offset := int(latest.UnixNano()/perColumn) - 2*width + 1
 	p.columns = make([]int, len(h))
 	for i, s := range h {
-		p.columns[i] = int(s.at.UnixNano()/perColumn) - p.offset
+		p.columns[i] = int(s.at.UnixNano()/perColumn) - offset
 		for _, watts := range s.watts {
 			if !math.IsNaN(watts) {
 				p.low = min(p.low, math.Floor(watts/1000))
@@ -213,31 +208,76 @@ func (p plot) series(h history, value func(sample) float64) []float64 {
 	return out
 }
 
-// fill shades the area between each line and zero. Smaller areas go in front of larger ones, so all stay visible.
+// fill makes the area between each power and zero solid. Smaller areas go in front of larger ones, so all stay visible.
 func (p plot) fill(power [nodeCount][]float64, nodes [nodeCount]nodeView) {
-	zero := p.row(0)
-	order := make([]node, nodeCount)
+	zero, width := p.row(0), len(p.cells[0])
+	order := []node{solar, battery, grid, home}           // from back to front
+	weights := make([][nodeCount]int, len(p.cells)*width) // of each node in every cell
 	for x := range power[solar] {
-		copy(order, []node{solar, battery, grid, home})
-		slices.SortStableFunc(order, func(a, b node) int {
-			return cmp.Compare(math.Abs(power[b][x]), math.Abs(power[a][x]))
-		})
-		for _, n := range order {
-			if math.IsNaN(power[n][x]) {
-				continue
+		var edges [nodeCount]int
+		for n := range edges {
+			edges[n] = zero
+			if !math.IsNaN(power[n][x]) {
+				edges[n] = p.row(power[n][x])
 			}
-			edge := p.row(power[n][x])
+		}
+		putSmallInFront(order, edges, zero)
+		for _, n := range order {
+			edge := edges[n]
 			for y := min(zero, edge); y <= max(zero, edge) && edge != zero; y++ {
-				if y%2 == 0 && (p.offset+x+y/2)%2 == 0 { // sparse, so the lines stand out
-					p.dot(x, y, nodes[n].color)
+				p.dot(x, y)
+			}
+		}
+		for y := range 4 * len(p.cells) {
+			for _, n := range slices.Backward(order) {
+				edge := edges[n]
+				if edge == zero || y < min(zero, edge) || y > max(zero, edge) {
+					continue
 				}
+				weight := 1
+				beyond := max(zero/4*4-edge, edge-zero/4*4-3) // dots outside the row of cells with zero
+				if y/4 == zero/4 && beyond <= 2 && max(edge-zero, zero-edge) > 1 {
+					weight = 9 // more than all dots of a cell, as this area has no other cell to be seen in
+				}
+				weights[y/4*width+x/2][n] += weight
+				break
+			}
+		}
+	}
+	for i, weight := range weights { // a cell has only one color
+		if most := slices.Max(weight[:]); most > 0 {
+			p.cells[i/width][i%width].color = nodes[slices.Index(weight[:], most)].color
+		}
+	}
+}
+
+// putSmallInFront leaves areas of nearly the same size in the order they have, or their colors would keep alternating.
+func putSmallInFront(order []node, edges [nodeCount]int, zero int) {
+	const nearly = 2 // rows of dots
+	size := func(n node) int { return max(edges[n]-zero, zero-edges[n]) }
+	for range order {
+		for i := 1; i < len(order); i++ {
+			if size(order[i]) > size(order[i-1])+nearly {
+				order[i], order[i-1] = order[i-1], order[i]
 			}
 		}
 	}
 }
 
-// line leaves the zero line clear, so idle sources do not cover it.
-func (p plot) line(values []float64, color lipgloss.Color) {
+// overlay draws a line that replaces the areas in its cells, which have only one color. It leaves the zero line clear.
+func (p plot) overlay(values []float64) {
+	top := plot{cells: newCanvas(len(p.cells[0]), len(p.cells)), low: p.low, high: p.high}
+	top.line(values)
+	for y, row := range top.cells {
+		for x, at := range row {
+			if at.r != ' ' {
+				p.cells[y][x] = at
+			}
+		}
+	}
+}
+
+func (p plot) line(values []float64) {
 	for x, v := range values {
 		if math.IsNaN(v) {
 			continue
@@ -248,30 +288,26 @@ func (p plot) line(values []float64, color lipgloss.Color) {
 			from = p.row(values[x-1])
 		}
 		for ; from != y; from += cmp.Compare(y, from) {
-			p.dot(x, from, color)
+			p.dot(x, from)
 		}
 		if y != zero {
-			p.dot(x, y, color)
+			p.dot(x, y)
 		}
 	}
 }
 
-func (p plot) dot(x, y int, color lipgloss.Color) {
+func (p plot) dot(x, y int) {
 	bits := [4][2]rune{{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}}
 	at := &p.cells[y/4][x/2]
 	if at.r == ' ' {
 		at.r = brailleBlank
 	}
 	at.r |= bits[y%4][x%2]
-	at.color = color
+	at.color = textColor
 }
 
 func (p plot) draw(c canvas, top int) {
-	zero := p.row(0) / 4
-	labels := map[int]string{0: fmt.Sprintf("%.0f kW", p.high), zero: "0"}
-	if last := len(p.cells) - 1; p.low < 0 && zero < last {
-		labels[last] = fmt.Sprintf("%.0f kW", p.low)
-	}
+	zero, labels := p.row(0)/4, p.labels()
 	right := graphLabelWidth + len(p.cells[0]) + 1
 	c.text(right, top, "100%", dimColor)
 	c.text(right, top+zero, "0%", dimColor)
@@ -279,12 +315,37 @@ func (p plot) draw(c canvas, top int) {
 		label := labels[y]
 		c.text(graphLabelWidth-1-utf8.RuneCountInString(label), top+y, label, dimColor)
 		for x, at := range row {
-			if at.r == ' ' && y == zero {
+			switch {
+			case at.r == ' ' && y == zero:
 				at = cell{'─', dimColor}
+			case at.r == ' ' && label != "" && y > 0 && y < len(p.cells)-1:
+				at = cell{'┈', dimColor}
 			}
 			c[top+y][graphLabelWidth+x] = at
 		}
 	}
+}
+
+// labels has the highest and lowest power and zero by row, with round powers in between where there is room.
+func (p plot) labels() map[int]string {
+	const apart = 3 // rows
+	last := len(p.cells) - 1
+	labels := map[int]string{0: fmt.Sprintf("%.0f kW", p.high), p.row(0) / 4: "0"}
+	if p.low < 0 && p.row(0)/4 < last {
+		labels[last] = fmt.Sprintf("%.0f kW", p.low)
+	}
+	var step float64
+	for _, step = range []float64{1, 2, 5, 10, 20, 50, 100} {
+		if step/(p.high-p.low)*float64(last) >= apart {
+			break
+		}
+	}
+	for v := math.Ceil(p.low/step) * step; v < p.high; v += step {
+		if y := p.row(v) / 4; v != 0 && y >= apart-1 && y <= last-apart+1 {
+			labels[y] = fmt.Sprintf("%.0f kW", v)
+		}
+	}
+	return labels
 }
 
 // row is the row of dots for a power in kilowatts.
