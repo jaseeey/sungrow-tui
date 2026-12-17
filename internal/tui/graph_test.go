@@ -16,9 +16,10 @@ var noon = time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
 
 // graphRows draws a 100-column graph with a 10-row plot and returns its legend, plot and time rows.
 func graphRows(h history) []string {
-	c := newCanvas(100, 12)
-	drawGraph(c, 0, 12, h, 10*time.Minute, model{}.nodes())
-	return strings.Split(c.String(), "\n")
+	c := newCanvas(100, 13)
+	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	rows := strings.Split(c.String(), "\n")
+	return append(rows[:1], rows[2:]...) // without the margin under the legend
 }
 
 // plotted returns the columns and rows of the plot that hold part of a line.
@@ -60,9 +61,9 @@ func TestGraphScale(t *testing.T) {
 
 func TestGraphLayersFilledAreas(t *testing.T) {
 	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000, home: 3000, battery: -4000, grid: -1500})
-	c := newCanvas(100, 14) // 12 rows of plot, so one for each kilowatt from 8 to -4
-	drawGraph(c, 0, 14, h, 10*time.Minute, model{}.nodes())
-	for y, want := range map[int]lipgloss.Color{2: solarColor, 4: solarColor, 7: homeColor, 9: gridColor, 11: batteryColor} {
+	c := newCanvas(100, 15) // 12 rows of plot, so one for each kilowatt from 8 to -4
+	drawGraph(c, 0, 15, h, 10*time.Minute, model{}.nodes())
+	for y, want := range map[int]lipgloss.Color{3: solarColor, 5: solarColor, 8: homeColor, 10: gridColor, 12: batteryColor} {
 		if got := c[y][50]; got.color != want || got.r <= '\u2800' {
 			t.Errorf("row %d is %q in color %q, want color %q", y, got.r, got.color, want)
 		}
@@ -230,15 +231,23 @@ func TestUnreadBatteryLevelIsNotZero(t *testing.T) {
 
 func TestGraphKeepsTheZeroLineAndBatteryLevelClear(t *testing.T) {
 	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000, home: 8000})
-	c := newCanvas(100, 12)
-	drawGraph(c, 0, 12, h, 10*time.Minute, model{}.nodes())
-	if got := c[6][50]; got.color != textColor || got.r <= '\u2800' {
+	c := newCanvas(100, 13)
+	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	if got := c[7][50]; got.color != textColor || got.r <= '\u2800' {
 		t.Errorf("battery level is hidden behind solar: %q in %q", got.r, got.color)
 	}
 	h = steady(noon, 10*time.Minute, [nodeCount]float64{})
-	drawGraph(c, 0, 12, h, 10*time.Minute, model{}.nodes())
-	if got := c[10][50]; got != (cell{'─', dimColor}) {
+	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	if got := c[11][50]; got != (cell{'─', dimColor}) {
 		t.Errorf("idle power covers the zero line: %q in %q", got.r, got.color)
+	}
+}
+
+func TestGraphLegendHasAMargin(t *testing.T) {
+	c := newCanvas(100, 13)
+	drawGraph(c, 0, 13, steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000}), 10*time.Minute, model{}.nodes())
+	if row := strings.Split(c.String(), "\n")[1]; strings.TrimSpace(row) != "" {
+		t.Errorf("row under the legend = %q, want it blank", row)
 	}
 }
 

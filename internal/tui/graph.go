@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	graphMinHeight       = 8 // a blank row, the legend, five rows of plot and the times
+	graphMinHeight       = 8 // the legend, four rows of plot, the times and a blank row above and below the legend
 	graphMinWindowHeight = flowMinHeight + graphMinHeight
 	graphLabelWidth      = 7 // for power, on the left
 	graphPercentWidth    = 5 // for the battery level, on the right
@@ -84,7 +84,7 @@ func drawGraph(c canvas, top, height int, h history, window time.Duration, nodes
 	if len(h) == 0 {
 		return
 	}
-	p := newPlot(len(c[0])-graphLabelWidth-graphPercentWidth, height-2, h, window)
+	p := newPlot(len(c[0])-graphLabelWidth-graphPercentWidth, height-3, h, window)
 	var power [nodeCount][]float64
 	for n := range power {
 		power[n] = p.series(h, func(s sample) float64 { return s.watts[n] / 1000 })
@@ -95,7 +95,7 @@ func drawGraph(c canvas, top, height int, h history, window time.Duration, nodes
 	}
 	// 100% is drawn level with the highest power and 0% with none.
 	p.line(p.series(h, func(s sample) float64 { return min(max(s.percent, 0), 100) / 100 * p.high }), textColor)
-	p.draw(c, top+1)
+	p.draw(c, top+2)
 	drawTimes(c, top+height-1, p)
 }
 
