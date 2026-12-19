@@ -34,10 +34,39 @@ This is an independent project, not made or supported by Sungrow.
 - **A Sungrow hybrid inverter on your network, with Modbus TCP reachable on port 502.** The app is written for an SH15T
   with an SBH battery, and its readings have been checked against one. Other SH models share many of the same registers
   but have not been tested.
-- **[Go](https://go.dev/dl/) 1.24 or later** and Git, to build it.
-- **Linux.** It also builds for macOS and Windows, but has not been tested there.
+- **Linux.** There is also a download for macOS, and it builds for Windows, but neither has been tested.
 
 ## Install
+
+### Download
+
+Download the file for your computer from the [latest
+release](https://github.com/jaseeey/sungrow-tui/releases/latest):
+
+| Computer | File |
+|---|---|
+| Linux PC or server | `sungrow-tui-linux-amd64.tar.gz` |
+| Raspberry Pi or other ARM computer, 64-bit | `sungrow-tui-linux-arm64.tar.gz` |
+| Raspberry Pi, 32-bit | `sungrow-tui-linux-arm.tar.gz` |
+| Mac with Apple silicon | `sungrow-tui-darwin-arm64.tar.gz` |
+| Mac with an Intel processor | `sungrow-tui-darwin-amd64.tar.gz` |
+
+`uname -m` tells you which: `x86_64` is amd64, `aarch64` is arm64, and `armv6l` or `armv7l` is arm. Then, in the
+folder you downloaded it to, unpack it and install the program. For a Linux PC:
+
+```bash
+tar -xzf sungrow-tui-linux-amd64.tar.gz
+cd sungrow-tui
+sudo mkdir -p /usr/local/bin
+sudo install sungrowctl /usr/local/bin/
+```
+
+The program is not signed by Apple, so macOS may refuse to open it. If it does, allow it under Privacy & Security in
+System Settings. Safari may also have changed the file's name to end in `.tar`; if so, use that name.
+
+### Build from source
+
+This needs [Go](https://go.dev/dl/) 1.24 or later and Git:
 
 ```bash
 git clone https://github.com/jaseeey/sungrow-tui.git
@@ -93,15 +122,17 @@ it covers the 256 around this computer.
 
 ## Update or remove
 
-To update, run this in the folder you cloned, and install the program again if you did before. Restart any daemon too:
+`sungrowctl version` shows which version you have. To update, [download](#download) and install the latest one the same
+way. If you built it from source, run this in the folder you cloned, and install the program again if you did before.
+Restart any daemon too.
 
 ```bash
 git pull && go build ./cmd/sungrowctl
 ```
 
-To remove it, delete that folder, `/usr/local/bin/sungrowctl`, the settings in `~/.config/sungrow-tui` and, on
-Linux, what the forecast learned in `~/.cache/sungrow-tui`. If you ran a daemon, see [where its recordings
-are](#keeping-it-running).
+To remove it, delete the folder you unpacked or cloned, `/usr/local/bin/sungrowctl`, the settings in
+`~/.config/sungrow-tui` and, on Linux, what the forecast learned in `~/.cache/sungrow-tui`. If you ran a daemon, see
+[where its recordings are](#keeping-it-running).
 
 ## Commands
 
@@ -115,6 +146,7 @@ are](#keeping-it-running).
 | `ping` | The inverter's serial number. |
 | `limit get` | The export limit and whether it is enabled. |
 | `probe` | Raw register values, for example `probe --type input --start 5011 --count 8`. |
+| `version` | The version of this program. |
 
 Add `-h` to a command to see its options.
 
@@ -215,7 +247,7 @@ daemon. To connect straight to the inverter instead, use `dash --host` with the 
 ### Keeping it running
 
 To keep the daemon running on a Linux server with systemd 250 or later, use the
-[service file](docs/sungrow-tui.service). Run these in the folder you cloned:
+[service file](docs/sungrow-tui.service). Run these in the folder you unpacked or cloned:
 
 ```bash
 sudo install sungrowctl /usr/local/bin/
@@ -304,6 +336,8 @@ go vet ./... && go test -race ./...
 ```
 
 Only `internal/control` writes to the inverter.
+
+Pushing a version tag, such as `v0.1.0`, tests, builds and publishes a release.
 
 Register numbers follow the community [SHx register
 map](https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant).

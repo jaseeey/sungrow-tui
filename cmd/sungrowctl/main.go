@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ func main() {
 		"probe":   runProbe,
 		"dash":    runDash,
 		"serve":   runServe,
+		"version": runVersion,
 	}[os.Args[1]]
 	if !isKnown {
 		usage()
@@ -62,6 +64,7 @@ Commands:
   probe		Read-only register dump
   dash		Interactive dashboard (full-screen); --control allows charging and discharging
   serve		Record the inverter around the clock for dashboards to use
+  version	Print the version of this program
 `)
 }
 
@@ -251,6 +254,16 @@ func runDash(args []string) error {
 		return err
 	}
 	return tui.RunDashboard(source, c, controller)
+}
+
+// runVersion prints the version that Go took from the Git tag or commit this was built from.
+func runVersion([]string) error {
+	info, isKnown := debug.ReadBuildInfo()
+	if !isKnown {
+		return errors.New("this program was built without version information")
+	}
+	fmt.Println("sungrowctl", info.Main.Version)
+	return nil
 }
 
 func connect(c config.Config) (*modbus.TCPClient, error) {
