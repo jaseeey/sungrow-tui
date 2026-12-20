@@ -5,12 +5,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jaseeey/sungrow-tui/internal/build"
 	"github.com/jaseeey/sungrow-tui/internal/forecast"
 	"github.com/jaseeey/sungrow-tui/internal/sungrow"
 )
@@ -63,6 +65,9 @@ func TestDashboardsGetWhatTheDaemonReads(t *testing.T) {
 	m, _ := client.ReadMetrics()
 	if m.PVPowerW != 5000 || !m.Valid["pv_power_w"] || m.Valid["battery_power_w"] || len(m.Notes) != 1 {
 		t.Errorf("metrics = %+v, want 5000 W of solar, no battery power and 1 note", m)
+	}
+	if version, isKnown := client.DaemonVersion(); version != build.Version() || !isKnown {
+		t.Errorf("the daemon's version = %q, %v, want %q", version, isKnown, build.Version())
 	}
 	eventually(t, "the battery", func() bool { b, err := client.ReadBattery(); return err == nil && b.CapacityKWh == 30 })
 	eventually(t, "a forecast", func() bool {
@@ -288,4 +293,23 @@ func start(t *testing.T, inverter Inverter, weather forecaster) (*Daemon, *Clien
 	server := httptest.NewServer(d.Handler(password))
 	t.Cleanup(server.Close)
 	return d, NewClient(strings.TrimPrefix(server.URL, "http://"), password, time.Second)
+}
+
+func TestClientLearnsTheVersionOfTheDaemon(t *testing.T) {
+	answer := `{"version": "v0.2.0", "valid": {}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
+	defer server.Close()
+	client := NewClient(strings.TrimPrefix(server.URL, "http://"), password, time.Second)
+	if version, isKnown := client.DaemonVersion(); isKnown {
+		t.Errorf("version = %q before the first answer, want none", version)
+	}
+	for _, want := range []string{"v0.2.0", ""} { // a daemon from before v0.2.0 does not say
+		if _, err := client.ReadMetrics(); err != nil {
+			t.Fatal(err)
+		}
+		if version, isKnown := client.DaemonVersion(); version != want || !isKnown {
+			t.Errorf("version = %q, %v, want %q", version, isKnown, want)
+		}
+		answer = `{"valid": {}}`
+	}
 }

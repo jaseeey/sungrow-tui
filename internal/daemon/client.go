@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -26,6 +27,7 @@ type Client struct {
 	address  string
 	password string
 	http     *http.Client
+	version  atomic.Pointer[string] // of the daemon, or nil until it has answered
 }
 
 // NewClient returns a client for the daemon at a host and port.
@@ -44,10 +46,20 @@ func (c *Client) ReadMetrics() (sungrow.Metrics, error) {
 	if err := c.get("metrics", nil, &got); err != nil {
 		return sungrow.Metrics{}, err
 	}
+	c.version.Store(&got.Version)
 	metrics := sungrow.Metrics(got.Metrics)
 	metrics.Valid = got.Valid
 	metrics.Timestamp = metrics.Timestamp.Add(time.Since(got.Now)).Local()
 	return metrics, nil
+}
+
+// DaemonVersion is the version that came with the last reading, if there was one. It is empty for daemons that are too
+// old to send it.
+func (c *Client) DaemonVersion() (version string, isKnown bool) {
+	if v := c.version.Load(); v != nil {
+		return *v, true
+	}
+	return "", false
 }
 
 // ReadBattery returns what the daemon knows about the battery.

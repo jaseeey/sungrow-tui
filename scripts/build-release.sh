@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the downloads of a release into dist. The tag must be checked out with nothing changed, as Go takes the
-# version from it.
+# version from it. 'sungrowctl update' in older versions needs the names of the files to stay the same.
 set -euo pipefail
 
 tag=${1:?usage: build-release.sh <tag>}

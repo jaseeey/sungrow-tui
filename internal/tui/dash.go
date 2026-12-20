@@ -34,12 +34,14 @@ type Inverter interface {
 	ReadBattery() (sungrow.Battery, error)
 }
 
-// Source is where a dashboard gets its data. The forecast and the history are optional.
+// Source is where a dashboard gets its data. Only the name and the inverter are required.
 type Source struct {
 	Name     string // shown in the toolbar
 	Inverter Inverter
 	Forecast forecaster
 	History  recorder
+	// DaemonVersion is set when a daemon is the source, and knows its version once it has answered.
+	DaemonVersion func() (version string, isKnown bool)
 }
 
 type model struct {
@@ -75,6 +77,8 @@ type model struct {
 	forecast  solarForecast
 	recorded  recordings
 	hasDaemon bool // one is set up, even when this dashboard goes around it
+
+	daemonVersion func() (version string, isKnown bool) // nil without one
 }
 
 // RunDashboard shows the dashboard until the user quits. Battery controls are off when controller is nil.
@@ -103,6 +107,7 @@ func newModel(source Source, cfg config.Config) model {
 		forecast:       solarForecast{service: source.Forecast},
 		recorded:       recordings{source: source.History},
 		hasDaemon:      cfg.Daemon.Address != "",
+		daemonVersion:  source.DaemonVersion,
 	}
 }
 

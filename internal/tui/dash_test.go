@@ -427,6 +427,29 @@ func TestDetailsView(t *testing.T) {
 	}
 }
 
+func TestDetailsCompareTheVersions(t *testing.T) {
+	for _, c := range []struct {
+		own, daemon string
+		hasAnswered bool
+		want        string
+	}{
+		{"v0.2.0", "", false, "v0.2.0"},
+		{"v0.2.0", "v0.2.0", true, "v0.2.0, the daemon too"},
+		{"v0.2.0", "v0.1.0", true, "v0.2.0, the daemon v0.1.0"},
+		{"v0.2.0", "", true, "v0.2.0, the daemon older"},
+		{"v0.2.1-0.20261219014657-4fded9840ace", "v0.2.0", true, "source 4fded98, the daemon v0.2.0"},
+	} {
+		if got := versionText(c.own, c.daemon, c.hasAnswered); got != c.want {
+			t.Errorf("versionText(%q, %q, %v) = %q, want %q", c.own, c.daemon, c.hasAnswered, got, c.want)
+		}
+	}
+	m := press(showing(flowMetrics(8000, 2000, 1000, -5000)), "d")
+	m.daemonVersion = func() (string, bool) { return "v0.1.0", true }
+	if view := m.View(); !strings.Contains(view, "the daemon v0.1.0") {
+		t.Errorf("the daemon's version is missing:\n%s", view)
+	}
+}
+
 func TestViewFitsTheTerminal(t *testing.T) {
 	metrics := flowMetrics(12300, 12300, -12300, 12300)
 	metrics.Notes = []string{strings.Repeat("a long failure ", 20)}

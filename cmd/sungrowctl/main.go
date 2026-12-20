@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"runtime/debug"
 	"strings"
 	"time"
 
+	"github.com/jaseeey/sungrow-tui/internal/build"
 	"github.com/jaseeey/sungrow-tui/internal/config"
 	"github.com/jaseeey/sungrow-tui/internal/control"
 	"github.com/jaseeey/sungrow-tui/internal/daemon"
@@ -41,6 +41,7 @@ func main() {
 		"dash":    runDash,
 		"serve":   runServe,
 		"version": runVersion,
+		"update":  runUpdate,
 	}[os.Args[1]]
 	if !isKnown {
 		usage()
@@ -65,6 +66,7 @@ Commands:
   dash		Interactive dashboard (full-screen); --control allows charging and discharging
   serve		Record the inverter around the clock for dashboards to use
   version	Print the version of this program
+  update	Replace this program with the latest release; --check only looks for one
 `)
 }
 
@@ -224,7 +226,9 @@ func runDash(args []string) error {
 	if c.Daemon.Address != "" && !*isDirect && !*canControl && o.host == "" {
 		client := daemon.NewClient(c.Daemon.HostPort(), c.Daemon.Password, c.Timeout)
 		name := "through the daemon at " + c.Daemon.Address
-		return tui.RunDashboard(tui.Source{Name: name, Inverter: client, Forecast: client, History: client}, c, nil)
+		source := tui.Source{Name: name, Inverter: client, Forecast: client, History: client}
+		source.DaemonVersion = client.DaemonVersion
+		return tui.RunDashboard(source, c, nil)
 	}
 	if err := config.ValidateHost(c); err != nil {
 		return err
@@ -256,13 +260,9 @@ func runDash(args []string) error {
 	return tui.RunDashboard(source, c, controller)
 }
 
-// runVersion prints the version that Go took from the Git tag or commit this was built from.
+// runVersion prints what the update of an older version compares with the release, so it cannot change.
 func runVersion([]string) error {
-	info, isKnown := debug.ReadBuildInfo()
-	if !isKnown {
-		return errors.New("this program was built without version information")
-	}
-	fmt.Println("sungrowctl", info.Main.Version)
+	fmt.Println("sungrowctl", build.Version())
 	return nil
 }
 

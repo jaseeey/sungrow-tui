@@ -122,9 +122,23 @@ it covers the 256 around this computer.
 
 ## Update or remove
 
-`sungrowctl version` shows which version you have. To update, [download](#download) and install the latest one the same
-way. If you built it from source, run this in the folder you cloned, and install the program again if you did before.
-Restart any daemon too.
+This replaces the program with the latest release, after comparing the download with its published checksum:
+
+```bash
+sudo sungrowctl update
+```
+
+Leave out `sudo` when the program is in a folder of your own. `sungrowctl update --check` only tells you whether there
+is a newer release. Version 0.1.0 cannot update itself yet, so [download](#download) the next one by hand.
+
+Then restart the dashboard and any daemon. A daemon has to be updated on its own computer, and the details in the
+dashboard (`d`) show when its version differs from yours. With the [service file](#keeping-it-running), run this there:
+
+```bash
+sudo sungrowctl update && sudo systemctl restart sungrow-tui
+```
+
+If you built the program from source, run this in the folder you cloned instead, and install it again if you did before:
 
 ```bash
 git pull && go build ./cmd/sungrowctl
@@ -147,6 +161,7 @@ To remove it, delete the folder you unpacked or cloned, `/usr/local/bin/sungrowc
 | `limit get` | The export limit and whether it is enabled. |
 | `probe` | Raw register values, for example `probe --type input --start 5011 --count 8`. |
 | `version` | The version of this program. |
+| `update` | [Replace this program](#update-or-remove) with the latest release. |
 
 Add `-h` to a command to see its options.
 
@@ -334,8 +349,12 @@ dashboard:
 
 ## Privacy
 
-Your readings stay on your network. Only the forecast uses the internet, and it is off until you set a town. See [where
-the weather comes from](#where-the-weather-comes-from).
+Your readings stay on your network. Only these use the internet:
+
+- The forecast, which is off until you set a town. See [where the weather comes
+  from](#where-the-weather-comes-from).
+- `sungrowctl setup`, when you let it guess or look up your town.
+- `sungrowctl update`, which gets the latest release from GitHub when you run it.
 
 ## Development
 

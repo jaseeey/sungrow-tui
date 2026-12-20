@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/jaseeey/sungrow-tui/internal/build"
 )
 
 // The smallest terminal the diagram fits in, and the widest battery text, which every box has room for.
@@ -565,7 +567,26 @@ func (m model) detailLines() []labeled {
 		{"Grid frequency", number("grid_frequency_hz", "%.2f Hz", d.GridFrequencyHz)},
 		{"Reading every", m.interval.String()},
 	}
-	return slices.Concat(lines, m.panelLines(), m.forecastLines())
+	version, hasAnswered := "", false
+	if m.daemonVersion != nil {
+		version, hasAnswered = m.daemonVersion()
+	}
+	about := []labeled{{"Version", versionText(build.Version(), version, hasAnswered)}}
+	return slices.Concat(lines, m.panelLines(), m.forecastLines(), about)
+}
+
+// versionText compares this program with the daemon, once that has answered. Old daemons do not tell their version.
+func versionText(own, daemon string, hasAnswered bool) string {
+	text := build.Short(own)
+	switch {
+	case !hasAnswered:
+		return text
+	case daemon == "":
+		return text + ", the daemon older"
+	case daemon == own:
+		return text + ", the daemon too"
+	}
+	return text + ", the daemon " + build.Short(daemon)
 }
 
 func formatPower(watts float64) string {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jaseeey/sungrow-tui/internal/build"
 	"github.com/jaseeey/sungrow-tui/internal/forecast"
 	"github.com/jaseeey/sungrow-tui/internal/recording"
 	"github.com/jaseeey/sungrow-tui/internal/sungrow"
@@ -23,6 +24,7 @@ type metricsFields sungrow.Metrics
 
 type metricsReply struct {
 	Now     time.Time       `json:"now"` // the clocks of the two computers can differ
+	Version string          `json:"version"`
 	Metrics metricsFields   `json:"metrics"`
 	Valid   map[string]bool `json:"valid"`
 }
@@ -47,7 +49,7 @@ func (d *Daemon) Handler(password string) http.Handler {
 		if err == nil && age > 3*d.interval+staleAfter {
 			err = errors.New("the inverter has stopped answering")
 		}
-		reply(w, metricsReply{time.Now(), metricsFields(metrics), metrics.Valid}, err)
+		reply(w, metricsReply{time.Now(), build.Version(), metricsFields(metrics), metrics.Valid}, err)
 	})
 	mux.HandleFunc("GET /v1/battery", func(w http.ResponseWriter, _ *http.Request) {
 		d.mu.Lock()
