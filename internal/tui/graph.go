@@ -87,12 +87,22 @@ func (m model) liveWindow() time.Duration {
 func (m model) drawHistory(c canvas, l layout) {
 	corner, height := point{0, l.totalsTop() + l.totalsHeight + 1}, l.graphHeight-1
 	h, window, title := m.graphed()
+	marker, isMarked := 0, false
+	if p, isShown := m.shownPlot(); isShown {
+		if marker, isMarked = p.marker(m.marked); isMarked {
+			title += " · " + p.span(marker)
+		}
+	}
 	c.box(corner, l.width, height, title, textColor, dimColor)
 	top := 0
 	if height >= 14 {
 		top = 1 // a blank row above the legend, when the plot can spare it
 	}
-	drawGraph(c.inside(corner, l.width, height), top, height-2-top, h, window, m.nodes())
+	inside := c.inside(corner, l.width, height)
+	drawGraph(inside, top, height-2-top, h, window, m.nodes())
+	if isMarked {
+		drawMarked(inside, top, height-2-top, marker, h, window, m.nodes())
+	}
 }
 
 // drawGraph draws a legend, the plot and its times in the given rows of the canvas.
@@ -124,6 +134,11 @@ func drawLegend(c canvas, y int, nodes [nodeCount]nodeView) {
 	c.text(x, y, "●", textColor)
 	c.text(x+2, y, level, dimColor)
 	x += len(level) + 5
+	drawSignHint(c, x, y)
+}
+
+// drawSignHint explains negative power when there is room.
+func drawSignHint(c canvas, x, y int) {
 	if hint := "below 0: charging, exporting"; x+len(hint) <= len(c[y]) {
 		c.text(x, y, hint, dimColor)
 	}
@@ -147,18 +162,19 @@ type plot struct {
 	start     time.Time
 	window    time.Duration
 	columns   []int // the column of dots that each sample falls in, negative when it has left the graph
+	perColumn time.Duration
+	offset    int64 // columns are counted on a fixed grid in time, and this many come before the graph
 }
 
 // newPlot scales a plot to the samples, with the newest at the right edge.
 func newPlot(width, height int, h history, window time.Duration) plot {
 	latest := h[len(h)-1].at
 	p := plot{cells: newCanvas(width, height), high: 1, start: latest.Add(-window), window: window}
-	perColumn := int64(window) / int64(2*width)
-	// Columns are counted on a fixed grid in time, so that the graph moves without changing shape.
-	offset := int(latest.UnixNano()/perColumn) - 2*width + 1
+	p.perColumn = window / time.Duration(2*width)
+	p.offset = latest.UnixNano()/int64(p.perColumn) - int64(2*width) + 1 // so that the graph moves without changing shape
 	p.columns = make([]int, len(h))
 	for i, s := range h {
-		p.columns[i] = int(s.at.UnixNano()/perColumn) - offset
+		p.columns[i] = p.column(s.at)
 		for _, watts := range s.watts {
 			if !math.IsNaN(watts) {
 				p.low = min(p.low, math.Floor(watts/1000))
@@ -167,6 +183,16 @@ func newPlot(width, height int, h history, window time.Duration) plot {
 		}
 	}
 	return p
+}
+
+// column is the column of dots that a time falls in, which may be outside the graph.
+func (p plot) column(at time.Time) int {
+	return int(at.UnixNano()/int64(p.perColumn) - p.offset)
+}
+
+// from is when a column of dots starts.
+func (p plot) from(x int) time.Time {
+	return time.Unix(0, (int64(x)+p.offset)*int64(p.perColumn))
 }
 
 // series has a value for every column of dots: the average of the samples in it, or a point on the way to the next one.

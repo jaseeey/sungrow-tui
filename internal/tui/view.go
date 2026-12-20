@@ -473,10 +473,22 @@ func (m model) drawKeys(c canvas) {
 	if hasToolbarBox(len(c[0]), len(c)) {
 		x = 2
 	}
-	for _, key := range append(keys, labeled{"r", "refresh"}, labeled{"q", "quit"}) {
+	keys = append(keys, labeled{"r", "refresh"}, labeled{"q", "quit"})
+	needed := len(keys) // how many are drawn even when they do not fit
+	if p, isShown := m.shownPlot(); isShown {
+		keys = append(keys, labeled{"←→", "inspect"})
+		if _, isMarked := p.marker(m.marked); isMarked {
+			keys = append(keys, labeled{"esc", "clear"})
+		}
+	}
+	for i, key := range keys {
+		labelWidth := utf8.RuneCountInString(key.label)
+		if i >= needed && x+labelWidth+1+len(key.value) > len(c[0]) {
+			break
+		}
 		c.text(x, y, key.label, textColor)
-		c.text(x+2, y, key.value, dimColor)
-		x += len(key.value) + 5
+		c.text(x+labelWidth+1, y, key.value, dimColor)
+		x += labelWidth + len(key.value) + 4
 	}
 }
 

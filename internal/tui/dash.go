@@ -57,6 +57,7 @@ type model struct {
 	isFetching bool // one read at a time: ticks and refreshes are skipped while it is set
 	isQuitting bool
 	history    history
+	marked     time.Time // the moment on the graph to show the values of, or zero
 
 	batteryInfo      sungrow.Battery // zero until it has been read
 	batteryInfoTried time.Time
@@ -82,7 +83,7 @@ func RunDashboard(source Source, cfg config.Config, controller *control.Controll
 	if controller != nil { // a nil pointer in the interface would not be nil
 		m.battery.controller = controller
 	}
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := p.Run()
 	return err
 }
@@ -110,7 +111,7 @@ func (m model) Init() tea.Cmd {
 	return tea.Batch(m.fetchCmd(), m.tickCmd(), frameCmd())
 }
 
-// Update handles keys, the clocks and answers.
+// Update handles keys, the mouse, the clocks and answers.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
@@ -129,7 +130,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.isShowingDetails = !m.isShowingDetails
 		case "g", "G":
 			return m.nextSpan()
+		case "left":
+			m = m.stepMarker(-1)
+		case "right":
+			m = m.stepMarker(1)
+		case "esc":
+			m.marked = time.Time{}
 		}
+	case tea.MouseMsg:
+		return m.clickMarker(msg), nil
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height

@@ -158,6 +158,9 @@ Add `-h` to a command to see its options.
 |---|---|
 | `d` | Switch between the power flow and the details of the strings, battery and inverter. |
 | `g` | Change how far back the graph goes. Needs a [daemon](#daemon). |
+| Click or drag on the graph | Show the figures at that moment. |
+| `←` `→` | Do the same from the keyboard, moving one step at a time. |
+| `Esc` | Clear the marker on the graph. |
 | `a` | Pause the animation. |
 | `r` | Refresh now. |
 | `q` | Quit. |
@@ -166,6 +169,10 @@ With `--control` there are [more keys](#battery-control) to charge and discharge
 
 The power flow needs a terminal of at least 77×23; smaller ones show a list. Larger windows add a graph of the last 10
 minutes (from 35 rows), pictures, and the load, temperature and battery health.
+
+The figures at a moment are what the graph shows there. For the last day and week they are averages over the few minutes
+or longer given beside the graph's name. In a narrow window, a negative figure means charging or exporting. To select
+text with the mouse, most terminals need Shift held down, or Option on a Mac.
 
 ### What the figures mean
 

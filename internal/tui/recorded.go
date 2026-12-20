@@ -57,6 +57,7 @@ func (m model) nextSpan() (model, tea.Cmd) {
 	}
 	r.chosen = (r.chosen + 1) % (len(longSpans) + 1)
 	r.long, r.err, r.due, r.isLoading = nil, nil, time.Time{}, false
+	m.marked = time.Time{}
 	return m.refreshRecorded()
 }
 
