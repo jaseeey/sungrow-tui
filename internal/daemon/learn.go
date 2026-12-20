@@ -12,7 +12,7 @@ const (
 	learnDays = 28
 	minSun    = 1.0 // kWh/m² before the panels are judged by it
 	// How much is seen at one hour before it counts as much as what is usual at any hour.
-	usualSun       = 1.0 // kWh/m²
+	usualSun       = 0.01 // kWh/m², as the first hour of the day sees little more than 0.1
 	usualSlots     = 24.0
 	usualDays      = 3.0
 	fullDay        = 250 // averages out of 288 before the total of a day is trusted

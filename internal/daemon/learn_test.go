@@ -40,6 +40,27 @@ func TestImproveGoesByTheHour(t *testing.T) {
 	}
 }
 
+func TestPanelsThatWakeSlowlyAreLearnedInADay(t *testing.T) {
+	samples := recorded(1)
+	for i := range samples {
+		s := &samples[i]
+		if at := s.At.In(zone); at.Hour() == 6 { // when the sun is low, and the panels make next to nothing
+			*s.SunlightWm2, *s.SolarW = 150, 250
+		}
+	}
+	tuesday := monday.AddDate(0, 0, 1)
+	o := outlook(tuesday)
+	o.Days[0].Sunlight[6].Value = 150
+	o = improve(o, learn(samples, zone, zone), map[string]prediction{}, forecast.Reading{At: tuesday}, tuesday)
+	if got := o.Days[0].Curve[6].Value; got > 350 {
+		t.Errorf("made %.0f W in the first hour of sun, want about 250", got)
+	}
+	got, isKnown := o.SolarReturns(tuesday, 0)
+	if want := tuesday.Add(6*time.Hour + 38*time.Minute); !isKnown || got.Before(want) {
+		t.Errorf("solar returns at %v (known %v), want %v or later, as the home uses 1 kW", got, isKnown, want)
+	}
+}
+
 func TestImproveNeedsEnoughData(t *testing.T) {
 	few := recorded(1)[:7*12] // until 07:00
 	before := outlook(monday)
