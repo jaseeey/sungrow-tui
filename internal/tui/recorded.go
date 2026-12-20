@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 	"github.com/jaseeey/sungrow-tui/internal/recording"
 )
 
@@ -17,6 +18,7 @@ const (
 	recordedPoints = 240              // a graph is fetched again once this part of its span has passed
 	detailGap      = 2 * time.Minute  // between readings before the line breaks
 	averageGap     = 11 * time.Minute // the same for averages over five minutes
+	nightSunlight  = 10               // W/m², as the hourly forecast fades out slowly after sunset
 )
 
 // recorder is the part of daemon.Client that the graphs use.
@@ -82,7 +84,7 @@ func (m model) refreshRecorded() (model, tea.Cmd) {
 func (m model) gotRecorded(msg recordedMsg) model {
 	r, now := &m.recorded, time.Now().Round(0)
 	if msg.err == nil && !r.isFilled && msg.span == prefillSpan {
-		m = m.prefill(msg.samples)
+		m = m.prefill(slices.Clone(msg.samples))
 	}
 	if r.chosen > 0 && msg.span != longSpans[r.chosen-1].length {
 		return m // the answer for a graph that is no longer on screen
@@ -133,6 +135,11 @@ func fromRecorded(samples []recording.Sample, window time.Duration) history {
 		next := sample{at: s.At, percent: known(s.LevelPercent)}
 		next.watts[solar], next.watts[home] = known(s.SolarW), known(s.HomeW)
 		next.watts[battery], next.watts[grid] = known(s.BatteryW), known(s.GridW)
+		if s.Weather != nil && s.TemperatureC != nil {
+			isNight := s.SunlightWm2 != nil && *s.SunlightWm2 < nightSunlight
+			next.weather = &forecast.Current{
+				Weather: forecast.Weather(*s.Weather), TemperatureC: *s.TemperatureC, IsNight: isNight}
+		}
 		gap := averageGap
 		if i > 0 && s.Readings == 0 && samples[i-1].Readings == 0 {
 			gap = detailGap

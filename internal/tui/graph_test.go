@@ -139,7 +139,7 @@ func TestGraphShowsBatteryLevel(t *testing.T) {
 
 func TestGraphJoinsSlowReadingsAndBreaksAtFailures(t *testing.T) {
 	watts := [nodeCount]float64{1000, 1000, 1000, 1000}
-	h := history{{noon, watts, 50}, {noon.Add(5 * time.Minute), watts, 50}}
+	h := history{{at: noon, watts: watts, percent: 50}, {at: noon.Add(5 * time.Minute), watts: watts, percent: 50}}
 	if columns, _ := plotted(graphRows(h)); !columns[70] {
 		t.Error("readings five minutes apart are not joined")
 	}
@@ -157,7 +157,7 @@ func TestGraphRollsToTheLeft(t *testing.T) {
 		if at.Equal(noon.Add(time.Minute)) {
 			watts[solar] = 8000
 		}
-		h = h.add(sample{at, watts, 0}, time.Minute, 10*time.Minute)
+		h = h.add(sample{at: at, watts: watts}, time.Minute, 10*time.Minute)
 		rows := graphRows(h)
 		columns, _ := plotted(rows)
 		if !columns[94] {
@@ -180,7 +180,7 @@ func TestGraphKeepsItsShapeWhileRolling(t *testing.T) {
 	var h history
 	for i := range 400 {
 		watts := [nodeCount]float64{solar: float64(1000 + i*i*37%7000)}
-		h = append(h, sample{noon.Add(time.Duration(i) * 2 * time.Second), watts, 50})
+		h = append(h, sample{at: noon.Add(time.Duration(i) * 2 * time.Second), watts: watts, percent: 50})
 	}
 	solarAt := func(h history) []float64 {
 		return newPlot(88, 10, h, 10*time.Minute).series(h, func(s sample) float64 { return s.watts[solar] })
@@ -233,11 +233,12 @@ func TestHistoryRecordsReadings(t *testing.T) {
 
 func TestHistoryBreaksAfterALongSilence(t *testing.T) {
 	watts := [nodeCount]float64{1, 1, 1, 1}
-	h := history{{noon, watts, 50}}.add(sample{noon.Add(10 * time.Second), watts, 50}, 12*time.Second, 10*time.Minute)
+	later := sample{at: noon.Add(10 * time.Second), watts: watts, percent: 50}
+	h := history{{at: noon, watts: watts, percent: 50}}.add(later, 12*time.Second, 10*time.Minute)
 	if len(h) != 2 {
 		t.Errorf("on-time reading gave %d samples, want 2", len(h))
 	}
-	h = h.add(sample{noon.Add(time.Hour), watts, 50}, 12*time.Second, 2*time.Hour)
+	h = h.add(sample{at: noon.Add(time.Hour), watts: watts, percent: 50}, 12*time.Second, 2*time.Hour)
 	if len(h) != 4 || !math.IsNaN(h[2].watts[solar]) {
 		t.Errorf("no break after an hour without readings: %v", h)
 	}
@@ -247,7 +248,7 @@ func TestGraphShowsSleepAsAGap(t *testing.T) {
 	watts := [nodeCount]float64{1000, 1000, 1000, 1000}
 	var h history
 	for _, minute := range []time.Duration{0, 2, 8} {
-		h = h.add(sample{noon.Add(minute * time.Minute), watts, 50}, 3*time.Minute, 10*time.Minute)
+		h = h.add(sample{at: noon.Add(minute * time.Minute), watts: watts, percent: 50}, 3*time.Minute, 10*time.Minute)
 	}
 	columns, _ := plotted(graphRows(h))
 	if !columns[30] || columns[60] || !columns[94] {
@@ -273,7 +274,7 @@ func TestHistorySurvivesTheClockMovingBack(t *testing.T) {
 	if last := h[len(h)-2].at; !last.Before(noon.Add(30 * time.Second)) {
 		t.Errorf("a sample from %v was kept before one from 12:00:30", last)
 	}
-	h = h.add(sample{noon.Add(-time.Hour), [nodeCount]float64{}, 50}, time.Minute, 10*time.Minute)
+	h = h.add(sample{at: noon.Add(-time.Hour), watts: [nodeCount]float64{}, percent: 50}, time.Minute, 10*time.Minute)
 	if len(h) != 1 {
 		t.Errorf("want only the new sample, got %d", len(h))
 	}
@@ -352,7 +353,7 @@ func BenchmarkGraph(b *testing.B) {
 func steady(from time.Time, length time.Duration, watts [nodeCount]float64) history {
 	var h history
 	for at := from; !at.After(from.Add(length)); at = at.Add(2 * time.Second) {
-		h = append(h, sample{at, watts, 50})
+		h = append(h, sample{at: at, watts: watts, percent: 50})
 	}
 	return h
 }

@@ -148,6 +148,19 @@ func TestOldGraphsSayThatTheyAreOld(t *testing.T) {
 }
 
 // recordedDashboard has had its first reading and the answer about what came before.
+func TestLastHourIsWholeWhenItFillsTheLiveGraphToo(t *testing.T) {
+	source := &fakeRecorder{}
+	m := newModel(Source{History: source}, config.Default())
+	now := time.Now().Round(0)
+	m.history = steady(now.Add(-time.Minute), time.Minute, [nodeCount]float64{})
+	m.recorded.chosen = 1
+	samples, _ := source.History(prefillSpan)
+	m = m.gotRecorded(recordedMsg{span: prefillSpan, samples: samples})
+	if got := m.recorded.long; len(got) < 300 {
+		t.Errorf("the last hour has %d samples, want one for every ten seconds", len(got))
+	}
+}
+
 func recordedDashboard(source *fakeRecorder) model {
 	var next tea.Model = newModel(Source{Name: "through a daemon", History: source}, config.Default())
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 140, Height: 50})

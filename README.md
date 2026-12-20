@@ -171,8 +171,9 @@ The power flow needs a terminal of at least 77×23; smaller ones show a list. La
 minutes (from 35 rows), pictures, and the load, temperature and battery health.
 
 The figures at a moment are what the graph shows there. For the last day and week they are averages over the few minutes
-or longer given beside the graph's name. In a narrow window, a negative figure means charging or exporting. To select
-text with the mouse, most terminals need Shift held down, or Option on a Mac.
+or longer given beside the graph's name. In a narrow window, a negative figure means charging or exporting. With a
+[town set](#solar-forecast), the temperature and sky at that moment are shown too. They are for the area, not measured at
+your home. To select text with the mouse, most terminals need Shift held down, or Option on a Mac.
 
 ### What the figures mean
 

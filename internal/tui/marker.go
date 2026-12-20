@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -10,6 +11,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 )
 
 // clickMarker marks the moment on the graph under the mouse while its left button is down.
@@ -161,4 +164,28 @@ func (p plot) span(x int) string {
 		day = from.Format("Mon ")
 	}
 	return day + from.Format("15:04") + "–" + to.Format("15:04")
+}
+
+// weather is that of the last sample in a column of dots, or of the next one when it is between two samples.
+func (p plot) weather(x int, h history) *forecast.Current {
+	var last *forecast.Current
+	if p.columns[0] > x {
+		return nil
+	}
+	for i, column := range p.columns {
+		if column == x {
+			last = cmp.Or(h[i].weather, last)
+		}
+		if column > x {
+			return cmp.Or(last, h[i].weather)
+		}
+	}
+	return last
+}
+
+func weatherText(w *forecast.Current) string {
+	if w == nil {
+		return ""
+	}
+	return fmt.Sprintf("%.0f °C, %s", w.TemperatureC, w)
 }

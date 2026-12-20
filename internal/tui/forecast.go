@@ -215,11 +215,19 @@ func (m model) forecastLines() []labeled {
 }
 
 func (m model) currentWeather() (weather, temperature string) {
-	now := m.forecast.outlook.Now
-	if now == nil || time.Since(m.forecast.updatedAt) > currentKeep {
+	now := m.weatherNow()
+	if now == nil {
 		return "—", ""
 	}
 	return now.String(), fmt.Sprintf("%.0f °C", now.TemperatureC)
+}
+
+// weatherNow is nil when it is not known, or too old.
+func (m model) weatherNow() *forecast.Current {
+	if time.Since(m.forecast.updatedAt) > currentKeep {
+		return nil
+	}
+	return m.forecast.outlook.Now
 }
 
 func (m model) forecastText(at time.Time) (weather, energy string) {

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
 )
 
 const (
@@ -24,7 +26,8 @@ const brailleBlank = '\u2800' // the dots are bits added to this
 type sample struct {
 	at      time.Time
 	watts   [nodeCount]float64
-	percent float64 // battery level
+	percent float64           // battery level
+	weather *forecast.Current // nil when it is not known
 }
 
 // history holds the samples on the graph, oldest first.
@@ -63,6 +66,7 @@ func (m model) record() model {
 			s.percent = m.metrics.BatterySOCPercent
 		}
 	}
+	s.weather = m.weatherNow()
 	if m.isBatteryControlled() {
 		m.lastControlled = s.at
 	}
@@ -91,6 +95,9 @@ func (m model) drawHistory(c canvas, l layout) {
 	if p, isShown := m.shownPlot(); isShown {
 		if marker, isMarked = p.marker(m.marked); isMarked {
 			title += " · " + p.span(marker)
+			if weather := weatherText(p.weather(marker, h)); weather != "" {
+				title += " · " + weather
+			}
 		}
 	}
 	c.box(corner, l.width, height, title, textColor, dimColor)

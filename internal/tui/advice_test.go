@@ -61,7 +61,8 @@ func TestImportWarning(t *testing.T) {
 			steady(now, time.Minute, quiet),
 			steady(now.Add(62*time.Second), 10*time.Second, importing),
 		), false},
-		{"stopped", append(steady(now, time.Minute, importing), sample{now.Add(62 * time.Second), quiet, 50}), false},
+		{"stopped", append(steady(now, time.Minute, importing),
+			sample{at: now.Add(62 * time.Second), watts: quiet, percent: 50}), false},
 		{"charging from the grid", steady(now, time.Minute, charging), false},
 		{"one failed read", slices.Concat(
 			steady(now, 20*time.Second, importing),
@@ -73,9 +74,9 @@ func TestImportWarning(t *testing.T) {
 			steady(now.Add(time.Hour), 10*time.Second, importing),
 		), false},
 		{"after a long outage", slices.Concat(
-			history{{now, importing, 50}},
+			history{{at: now, watts: importing, percent: 50}},
 			outage(now.Add(6*time.Second), 5*time.Minute),
-			history{{now.Add(306 * time.Second), importing, 50}},
+			history{{at: now.Add(306 * time.Second), watts: importing, percent: 50}},
 		), false},
 		{"one slow read", slices.Concat(
 			steady(now, 20*time.Second, importing),

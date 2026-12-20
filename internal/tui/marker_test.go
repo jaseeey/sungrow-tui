@@ -10,6 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/jaseeey/sungrow-tui/internal/control"
+	"github.com/jaseeey/sungrow-tui/internal/forecast"
+	"github.com/jaseeey/sungrow-tui/internal/recording"
 )
 
 func TestClickShowsTheFiguresOfThatMoment(t *testing.T) {
@@ -196,6 +198,65 @@ func TestFiguresFitAnyGraph(t *testing.T) {
 				t.Errorf("width %d: keys = %q, want %q in them", width, keys, want)
 			}
 		}
+	}
+}
+
+func TestMarkerShowsTheWeather(t *testing.T) {
+	m := rampingDashboard(flowMinWidth)
+	if _, title := graphText(clicked(m, 40)); strings.Contains(title, "°C") {
+		t.Errorf("title = %q, want no weather when it is not known", title)
+	}
+	for i := range m.history {
+		m.history[i].weather = &forecast.Current{Weather: 95, TemperatureC: -12.4}
+		if time.Since(m.history[i].at) < 5*time.Minute {
+			m.history[i].weather = &forecast.Current{TemperatureC: 38.2}
+		}
+	}
+	for x, want := range map[int]string{20: " · -12 °C, Thunderstorms ─", 60: " · 38 °C, Sunny ─"} {
+		if _, title := graphText(clicked(m, x)); !strings.Contains(title, want) {
+			t.Errorf("column %d: title = %q, want %q in it", x, title, want)
+		}
+	}
+}
+
+func TestMarkerShowsTheRecordedWeather(t *testing.T) {
+	start, celsius, sunlight, dark, sunny := time.Now().Add(-9*time.Hour), 21.0, 600.0, 6.0, 0
+	var samples []recording.Sample
+	for i := range 100 { // the temperature is not known in the middle, and nothing was recorded for three hours after it
+		s := recording.Sample{At: start.Add(time.Duration(i) * 5 * time.Minute), Readings: 1, HomeW: &celsius}
+		if i < 36 || i >= 72 {
+			s.TemperatureC, s.Weather, s.SunlightWm2 = &celsius, &sunny, &sunlight
+		}
+		if i >= 72 {
+			s.SunlightWm2 = &dark
+		}
+		if i < 40 || i >= 72 {
+			samples = append(samples, s)
+		}
+	}
+	h := fromRecorded(samples, 24*time.Hour)
+	p := newPlot(100, 10, h, 24*time.Hour)
+	for after, want := range map[time.Duration]string{
+		-2 * time.Hour:               "",
+		time.Hour:                    "21 °C, Sunny",
+		3*time.Hour + 12*time.Minute: "",
+		4*time.Hour + 30*time.Minute: "",
+		6*time.Hour + 30*time.Minute: "21 °C, Clear",
+	} {
+		if got := weatherText(p.weather(p.column(start.Add(after)), h)); got != want {
+			t.Errorf("weather after %v = %q, want %q", after, got, want)
+		}
+	}
+}
+
+func TestHistoryKeepsTheWeather(t *testing.T) {
+	m := forecasting(forecast.Day{}, forecast.Day{}, 0)
+	if m = m.record(); m.history[len(m.history)-1].weather == nil {
+		t.Error("the weather is not kept with a reading")
+	}
+	m.forecast.updatedAt = time.Now().Add(-currentKeep - time.Minute)
+	if m = m.record(); m.history[len(m.history)-1].weather != nil {
+		t.Error("old weather is kept as if it were current")
 	}
 }
 
