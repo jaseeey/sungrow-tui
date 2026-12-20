@@ -107,6 +107,17 @@ func (d Day) solarReturns(after time.Time, watts float64) (time.Time, bool) {
 	return best.At, best.Value > 0 && best.At.After(after)
 }
 
+// UseAt is the power that the home should use at a moment, or zero when that is not known yet.
+func (o Outlook) UseAt(at time.Time) float64 {
+	day, _ := o.On(at)
+	for _, p := range day.Use { // each of which stands for the hour around it
+		if at.Sub(p.At).Abs() <= 30*time.Minute {
+			return p.Value
+		}
+	}
+	return o.TypicalUseKWh * 1000 / 24
+}
+
 // HasSun reports whether the sun rises and sets that day, as far as is known.
 func (d Day) HasSun() bool {
 	return d.Sunset.After(d.Sunrise)

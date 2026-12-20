@@ -3,7 +3,8 @@ package tui
 // layout places everything in the window. The lines take whatever the boxes leave.
 type layout struct {
 	width, height       int
-	top                 int // the first row of the diagram, below the toolbar
+	toolbarRows         int // rows between the diagram and the totals, the last of them for the toolbar
+	toolbarHeight       int
 	bottom              int // rows below the totals or graph, the last of them for the keys
 	totalsHeight        int
 	boxWidth, boxHeight int
@@ -13,9 +14,10 @@ type layout struct {
 }
 
 const (
-	toolbarHeight = 3
-	// From this height, today's totals have a blank row above and below them.
-	paddedHeight       = toolbarHeight + 1 + paddedTotalsHeight + 2 + roomyRows + graphMinHeight
+	toolbarHeight       = 3
+	paddedToolbarHeight = 5
+	// From this height, the toolbar and today's totals have a blank row above and below their text.
+	paddedHeight       = paddedToolbarHeight + 1 + paddedTotalsHeight + 2 + roomyRows + graphMinHeight
 	roomyRows          = 25 // what the diagram needs for large numbers and an inverter box
 	compactHeight      = 4
 	paddedTotalsHeight = 6
@@ -28,19 +30,21 @@ const (
 )
 
 func layoutFor(width, height int) layout {
-	l := layout{width: width, height: height, top: toolbarHeight, bottom: 1, totalsHeight: 4, boxHeight: compactHeight}
+	l := layout{width: width, height: height, toolbarHeight: toolbarHeight, toolbarRows: toolbarHeight, bottom: 1,
+		totalsHeight: 4, boxHeight: compactHeight}
 	l.boxWidth = min(max(width*3/10, boxTextWidth+4), 36) | 1 // odd, so the line above and below is centered
 	if height >= graphMinWindowHeight {
-		l.top, l.bottom = l.top+1, l.bottom+1
+		l.bottom++
 		if height >= paddedHeight {
-			l.totalsHeight = paddedTotalsHeight
+			l.toolbarHeight, l.totalsHeight = paddedToolbarHeight, paddedTotalsHeight
 		}
+		l.toolbarRows = l.toolbarHeight + 1
 		l.graphHeight = min(max(height/3, graphMinHeight), height-flowMinHeight-2)
-		if room := height - l.top - l.totalsHeight - l.bottom - roomyRows; room >= graphMinHeight {
+		if room := height - l.toolbarRows - l.totalsHeight - l.bottom - roomyRows; room >= graphMinHeight {
 			l.graphHeight = min(l.graphHeight, room)
 		}
 	}
-	rows := height - l.graphHeight - l.top - l.totalsHeight - l.bottom
+	rows := height - l.graphHeight - l.toolbarRows - l.totalsHeight - l.bottom
 	if rows >= roomyRows {
 		l.boxHeight, l.hubReach = roomyHeight, point{7, 1}
 	}
@@ -51,7 +55,7 @@ func layoutFor(width, height int) layout {
 		l.boxWidth = min(l.boxWidth, (width-2*minLineLength)/3|1)
 		l.hubReach = point{l.boxWidth / 2, l.boxHeight / 2}
 	}
-	l.hub = point{width / 2, l.top + (rows-1)/2}
+	l.hub = point{width / 2, (rows - 1) / 2}
 	return l
 }
 
@@ -74,6 +78,10 @@ func (l layout) isRoomy() bool {
 // spareRows is how many rows a box has above and below what a roomy one needs.
 func (l layout) spareRows() int {
 	return (l.boxHeight - roomyHeight) / 2
+}
+
+func (l layout) toolbarTop() int {
+	return l.totalsTop() - l.toolbarHeight
 }
 
 // totalsTop is the first row of today's totals. The graph follows them after a blank row.
@@ -105,9 +113,9 @@ func (l layout) corner(n node) point {
 	sideY := l.hub.y - l.boxHeight/2
 	switch n {
 	case solar:
-		return point{l.hub.x - l.boxWidth/2, l.top}
+		return point{l.hub.x - l.boxWidth/2, 0}
 	case home:
-		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y - l.top + 1 - l.boxHeight}
+		return point{l.hub.x - l.boxWidth/2, 2*l.hub.y + 1 - l.boxHeight}
 	case battery:
 		return point{0, sideY}
 	}

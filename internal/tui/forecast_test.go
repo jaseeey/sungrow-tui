@@ -164,7 +164,7 @@ func TestForecastWarningColorsTheFrame(t *testing.T) {
 		l := m.layout()
 		c := newCanvas(l.width, l.height)
 		m.drawForecast(c, l)
-		if got := c[l.top][l.width-1].color; got != want {
+		if got := c[0][l.width-1].color; got != want {
 			t.Errorf("%v kWh: frame is %q, want %q", solar, got, want)
 		}
 	}

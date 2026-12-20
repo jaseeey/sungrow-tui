@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -566,5 +567,25 @@ func flowMetrics(pv, load, export, battery float64) sungrow.Metrics {
 		BatterySOCPercent: 75.6,
 		Valid: map[string]bool{"pv_power_w": true, "home_load_w": true, "export_power_w": true, "grid_power_w": true,
 			"battery_power_w": true, "battery_soc_percent": true},
+	}
+}
+
+func TestToolbarSitsAboveTheTotals(t *testing.T) {
+	for _, size := range [][2]int{{77, 23}, {100, 35}, {140, 50}, {200, 70}} {
+		m := showing(flowMetrics(8000, 2000, 1000, -5000))
+		m.width, m.height = size[0], size[1]
+		rows := strings.Split(m.View(), "\n")
+		today := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "─ Today ─") })
+		height := toolbarHeight
+		if size[1] >= paddedHeight {
+			height = 5 // with a blank row above and below the text
+		}
+		if today < height || !strings.Contains(rows[today-height], "─ Sungrow") ||
+			!strings.Contains(rows[today-height/2-1], "● live") {
+			t.Errorf("%v: the toolbar is not right above the totals:\n%s", size, m.View())
+		}
+		if !strings.Contains(rows[0], "─ Solar ─") {
+			t.Errorf("%v: the diagram does not start at the top:\n%s", size, m.View())
+		}
 	}
 }

@@ -65,7 +65,7 @@ func (m model) flowView() string {
 	if problems := m.problems(); color == dimColor && len(problems) > 0 {
 		message, color = problems[0], errorColor
 	}
-	m.drawToolbar(c, message, color)
+	m.drawToolbar(c, l.toolbarTop(), l.toolbarHeight, message, color)
 	nodes := m.nodes()
 	for n, v := range nodes {
 		m.drawLine(c, l, node(n), nodes)
@@ -369,7 +369,7 @@ func (m model) listView(width, height int, lines []labeled) string {
 	}
 	c := newCanvas(width, height)
 	message, color := m.controlText()
-	m.drawToolbar(c, message, color)
+	m.drawToolbar(c, 0, toolbarHeight, message, color)
 	for i, line := range lines {
 		c.text(left, top+i*spacing, line.label, dimColor)
 		c.text(left+valueColumn, top+i*spacing, shortened(line.value, width-left-valueColumn), textColor)
@@ -394,23 +394,29 @@ func (m model) problems() []string {
 
 // drawToolbar draws the inverter's name, what is going on, and how fresh the readings are. It loses its border in
 // windows too small to spare the rows.
-func (m model) drawToolbar(c canvas, message string, color lipgloss.Color) {
+func (m model) drawToolbar(c canvas, top, height int, message string, color lipgloss.Color) {
 	width := len(c[0])
+	if color == dimColor && m.isLive() {
+		if text := m.easeOffText(); text != "" {
+			message, color = text, textColor
+		}
+	}
 	title := "Sungrow " + m.name
 	status, detail, statusColor := m.connectionText()
 	statusWidth := utf8.RuneCountInString(status + detail)
 	if !hasToolbarBox(width, len(c)) {
-		c.text(0, 0, title, textColor)
-		c.text(width-statusWidth-2, 0, "  "+status, statusColor)
-		c.text(width-utf8.RuneCountInString(detail), 0, detail, dimColor)
-		c.text(0, 1, shortened(message, width), color)
+		c.text(0, top, title, textColor)
+		c.text(width-statusWidth-2, top, "  "+status, statusColor)
+		c.text(width-utf8.RuneCountInString(detail), top, detail, dimColor)
+		c.text(0, top+1, shortened(message, width), color)
 		return
 	}
 	title = shortened(title, width-6)
-	c.box(point{0, 0}, width, toolbarHeight, title, textColor, dimColor)
-	c.text(2, 1, shortened(message, width-statusWidth-6), color)
-	c.text(width-statusWidth-2, 1, status, statusColor)
-	c.text(width-utf8.RuneCountInString(detail)-2, 1, detail, dimColor)
+	c.box(point{0, top}, width, height, title, textColor, dimColor)
+	row := top + height/2
+	c.text(2, row, shortened(message, width-statusWidth-6), color)
+	c.text(width-statusWidth-2, row, status, statusColor)
+	c.text(width-utf8.RuneCountInString(detail)-2, row, detail, dimColor)
 }
 
 // connectionText is the state of the connection, with its color, and when the readings are from.

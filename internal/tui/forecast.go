@@ -94,7 +94,7 @@ func (m model) drawForecast(c canvas, l layout) {
 		return
 	}
 	width := l.width - (l.corner(solar).x + l.boxWidth) - 2
-	height := l.corner(grid).y - l.top - 1
+	height := l.corner(grid).y - 1
 	if width < forecastWidth || height < 5 {
 		return
 	}
@@ -114,7 +114,7 @@ func (m model) drawForecast(c canvas, l layout) {
 	if isWarning {
 		frame, color = solarColor, solarColor
 	}
-	corner := point{l.width - width, l.top}
+	corner := point{l.width - width, 0}
 	c.box(corner, width, height, "Forecast", textColor, frame)
 	left := corner.x + 3
 	judged := m.dayToJudge(now)

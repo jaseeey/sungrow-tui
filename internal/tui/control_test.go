@@ -257,9 +257,9 @@ func TestPanelAndBannerFitAnyWindow(t *testing.T) {
 func TestToolbarShowsTheSessionBesideTheStatus(t *testing.T) {
 	m, _ := keyed(controlling(&fakeController{}), "x", "enter", "y")
 	next, _ := m.Update(metricsMsg{m: flowMetrics(0, 1000, 0, 1000)})
-	rows := strings.Split(next.View(), "\n")
+	rows := toolbarRows(next.(model))
 	if !strings.HasPrefix(rows[0], "╭─ Sungrow") || !strings.HasPrefix(rows[2], "╰") {
-		t.Errorf("no border:\n%s", strings.Join(rows[:3], "\n"))
+		t.Errorf("no border:\n%s", strings.Join(rows, "\n"))
 	}
 	for _, want := range []string{"│ Discharging at 1.0 kW", "left", "● live"} {
 		if !strings.Contains(rows[1], want) {
@@ -270,11 +270,11 @@ func TestToolbarShowsTheSessionBesideTheStatus(t *testing.T) {
 
 func TestToolbarShowsReadProblemsOverTheIdleText(t *testing.T) {
 	m := controlling(&fakeController{})
-	if row := strings.Split(m.View(), "\n")[1]; !strings.Contains(row, "Self-consumption") {
+	if row := toolbarRows(m)[1]; !strings.Contains(row, "Self-consumption") {
 		t.Errorf("row = %q, want Self-consumption", row)
 	}
 	next, _ := m.Update(metricsMsg{err: errors.New("cannot connect")})
-	if row := strings.Split(next.View(), "\n")[1]; !strings.Contains(row, "cannot connect") || !strings.Contains(row, "○ offline") {
+	if row := toolbarRows(next.(model))[1]; !strings.Contains(row, "cannot connect") || !strings.Contains(row, "○ offline") {
 		t.Errorf("row = %q, want the error and ○ offline", row)
 	}
 }
@@ -287,6 +287,12 @@ func TestAnyKeyDismissesTheNote(t *testing.T) {
 	if m, _ = keyed(m, "a"); strings.Contains(m.View(), "ended early") {
 		t.Error("the note is still shown")
 	}
+}
+
+// toolbarRows are the rows of the toolbar with its border, above the totals.
+func toolbarRows(m model) []string {
+	l := m.layout()
+	return strings.Split(m.View(), "\n")[l.toolbarTop():l.totalsTop()]
 }
 
 // keyed presses keys in turn, running every command they lead to.

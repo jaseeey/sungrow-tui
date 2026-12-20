@@ -13,7 +13,7 @@ import (
 
 const (
 	graphMinHeight = 10 // a blank row, then a box with the legend, a blank row, four rows of plot and the times
-	// The extra rows are blank ones below the toolbar and above the keys.
+	// The extra rows are blank ones above the toolbar and above the keys.
 	graphMinWindowHeight = flowMinHeight + graphMinHeight + 2
 	graphLabelWidth      = 7 // for power, on the left
 	graphPercentWidth    = 5 // for the battery level, on the right

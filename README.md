@@ -221,6 +221,24 @@ day. Without a [daemon](#daemon), what the home uses is only learned while the d
 The dashboard also uses the forecast to work out when solar will run the home again. Without a location it assumes
 07:00, or `dashboard.morning` when that is set. The weather is updated every 15 minutes.
 
+### When to ease off
+
+In the afternoon and evening, the bar above today's totals says how long heavy use can go on, such as an air
+conditioner. That is at least 1.5 kW more than the home usually uses in the evening:
+
+```
+Ease off by 18:00 for a full battery, by 20:50 to last the night
+```
+
+After the first time, the battery may not be full again by the end of the day. After the second, it may run out before
+solar returns. Both go by the home's average use over the last 10 minutes, the forecast, and what the home usually uses
+in the evening, so they move when those do. They count on only 70% of the solar that is forecast for the rest of the
+day, so they tend to come a little early. Heavy clouds or a long dinner can still prove them wrong, and they come much
+too early while an export limit holds the panels back.
+
+They need a battery, a location, and some days to learn. A [daemon](#daemon) makes them much better, as it learns what
+the panels and the home do at each hour.
+
 ### Panel efficiency
 
 With the size of your panels, the dashboard shows how much of it they make, such as 38% of 10 kW. The details view also
