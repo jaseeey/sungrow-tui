@@ -194,6 +194,8 @@ your home. To select text with the mouse, most terminals need Shift held down, o
 
 - **Arrows** have the colour of the source they stand for. The inverter only reports totals, so this is an estimate:
   solar serves the home first, then the battery, then the grid.
+- **On the graph**, what the home uses is in front of the solar, battery and grid power that supply it. What shows above
+  it is spare. Below zero is charging and exporting.
 - **Spare solar** is what the home is not using, so it is being exported or charging the battery. There may be more when
   an export limit holds the panels back.
 - **The grid box turns red** when at least 200 W has come from the grid for 30 seconds, unless it charges the battery.

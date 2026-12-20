@@ -166,6 +166,8 @@ func drawTimes(c canvas, y int, p plot) {
 type plot struct {
 	cells     [][]cell
 	low, high float64 // whole kilowatts, always including zero
+	zero      int     // the row of dots for zero, at the bottom of a cell, so that none has power on both sides
+	perDot    float64 // kilowatts
 	start     time.Time
 	window    time.Duration
 	columns   []int // the column of dots that each sample falls in, negative when it has left the graph
@@ -182,14 +184,35 @@ func newPlot(width, height int, h history, window time.Duration) plot {
 	p.columns = make([]int, len(h))
 	for i, s := range h {
 		p.columns[i] = p.column(s.at)
-		for _, watts := range s.watts {
+		var supplied, stored float64
+		for _, watts := range s.watts[:home] {
 			if !math.IsNaN(watts) {
-				p.low = min(p.low, math.Floor(watts/1000))
-				p.high = max(p.high, math.Ceil(watts/1000))
+				supplied, stored = supplied+max(watts, 0), stored+min(watts, 0)
 			}
 		}
+		p.low = min(p.low, math.Floor(stored/1000))
+		p.high = max(p.high, math.Ceil(supplied/1000))
+		if watts := s.watts[home]; !math.IsNaN(watts) {
+			p.high = max(p.high, math.Ceil(watts/1000))
+		}
 	}
+	p.scale()
 	return p
+}
+
+// scale gives the positive and the negative side whole rows of cells, such that the power takes up the most room.
+func (p *plot) scale() {
+	p.zero, p.perDot = 4*len(p.cells)-1, p.high/float64(4*len(p.cells)-1)
+	if p.low == 0 {
+		return
+	}
+	p.perDot = math.Inf(1)
+	for above := 1; above < len(p.cells); above++ {
+		perDot := max(p.high/float64(4*above-1), -p.low/float64(4*(len(p.cells)-above)))
+		if perDot < p.perDot {
+			p.zero, p.perDot = 4*above-1, perDot
+		}
+	}
 }
 
 // column is the column of dots that a time falls in, which may be outside the graph.
@@ -241,65 +264,60 @@ func (p plot) series(h history, value func(sample) float64) []float64 {
 	return out
 }
 
-// fill makes the area between each power and zero solid. Smaller areas go in front of larger ones, so all stay visible.
+// fill stacks what supplies the home above zero, and what charges the battery or is exported below it. What the home
+// uses is in front, so only what it leaves over can be seen above it.
 func (p plot) fill(power [nodeCount][]float64, nodes [nodeCount]nodeView) {
-	zero, width := p.row(0), len(p.cells[0])
-	order := []node{solar, battery, grid, home}           // from back to front
-	weights := make([][nodeCount]int, len(p.cells)*width) // of each node in every cell
+	width := len(p.cells[0])
+	dots := make([][nodeCount]int, len(p.cells)*width) // of each node in every cell
+	draw := func(n node, x, from, to int) {
+		for y := from; y <= to; y++ {
+			p.dot(x, y)
+			dots[y/4*width+x/2][n]++
+		}
+	}
 	for x := range power[solar] {
-		var edges [nodeCount]int
-		for n := range edges {
-			edges[n] = zero
-			if !math.IsNaN(power[n][x]) {
-				edges[n] = p.row(power[n][x])
-			}
+		top := p.zero + 1 // of the home
+		if used := power[home][x]; used > 0 && p.row(used) < p.zero {
+			top = p.row(used)
+			draw(home, x, top, p.zero)
 		}
-		putSmallInFront(order, edges, zero)
-		for _, n := range order {
-			edge := edges[n]
-			for y := min(zero, edge); y <= max(zero, edge) && edge != zero; y++ {
-				p.dot(x, y)
-			}
-		}
-		for y := range 4 * len(p.cells) {
-			for _, n := range slices.Backward(order) {
-				edge := edges[n]
-				if edge == zero || y < min(zero, edge) || y > max(zero, edge) {
-					continue
+		above, below := stacked{edge: p.zero + 1}, stacked{edge: p.zero}
+		for _, n := range []node{solar, battery, grid} {
+			kilowatts := power[n][x]
+			if kilowatts > 0 {
+				above.total += kilowatts
+				if edge := p.row(above.total); edge < p.zero {
+					draw(n, x, edge, min(above.edge, top)-1)
+					above.edge = edge
 				}
-				weight := 1
-				beyond := max(zero/4*4-edge, edge-zero/4*4-3) // dots outside the row of cells with zero
-				if y/4 == zero/4 && beyond <= 2 && max(edge-zero, zero-edge) > 1 {
-					weight = 9 // more than all dots of a cell, as this area has no other cell to be seen in
-				}
-				weights[y/4*width+x/2][n] += weight
-				break
+			} else if kilowatts < 0 {
+				below.total += kilowatts
+				edge := p.row(below.total)
+				draw(n, x, below.edge+1, edge)
+				below.edge = edge
 			}
 		}
 	}
-	for i, weight := range weights { // a cell has only one color
-		if most := slices.Max(weight[:]); most > 0 {
-			p.cells[i/width][i%width].color = nodes[slices.Index(weight[:], most)].color
+	for i, count := range dots { // a cell has only one color
+		if i/width == p.zero/4 {
+			count[home] *= 9 // or a small load, which has no other cell to be seen in, could be hidden
+		}
+		if most := slices.Max(count[:]); most > 0 {
+			p.cells[i/width][i%width].color = nodes[slices.Index(count[:], most)].color
 		}
 	}
 }
 
-// putSmallInFront leaves areas of nearly the same size in the order they have, or their colors would keep alternating.
-func putSmallInFront(order []node, edges [nodeCount]int, zero int) {
-	const nearly = 2 // rows of dots
-	size := func(n node) int { return max(edges[n]-zero, zero-edges[n]) }
-	for range order {
-		for i := 1; i < len(order); i++ {
-			if size(order[i]) > size(order[i-1])+nearly {
-				order[i], order[i-1] = order[i-1], order[i]
-			}
-		}
-	}
+// stacked is how far a stack has come, and its last row of dots.
+type stacked struct {
+	total float64
+	edge  int
 }
 
 // overlay draws a line that replaces the areas in its cells, which have only one color. It leaves the zero line clear.
 func (p plot) overlay(values []float64) {
-	top := plot{cells: newCanvas(len(p.cells[0]), len(p.cells)), low: p.low, high: p.high}
+	top := p
+	top.cells = newCanvas(len(p.cells[0]), len(p.cells))
 	top.line(values)
 	for y, row := range top.cells {
 		for x, at := range row {
@@ -342,7 +360,7 @@ func (p plot) dot(x, y int) {
 func (p plot) draw(c canvas, top int) {
 	zero, labels := p.row(0)/4, p.labels()
 	right := graphLabelWidth + len(p.cells[0]) + 1
-	c.text(right, top, "100%", dimColor)
+	c.text(right, top+p.row(p.high)/4, "100%", dimColor)
 	c.text(right, top+zero, "0%", dimColor)
 	for y, row := range p.cells {
 		label := labels[y]
@@ -351,7 +369,7 @@ func (p plot) draw(c canvas, top int) {
 			switch {
 			case at.r == ' ' && y == zero:
 				at = cell{'─', dimColor}
-			case at.r == ' ' && label != "" && y > 0 && y < len(p.cells)-1:
+			case at.r == ' ' && label != "" && y != p.row(p.high)/4 && y != p.row(p.low)/4:
 				at = cell{'┈', dimColor}
 			}
 			c[top+y][graphLabelWidth+x] = at
@@ -362,19 +380,19 @@ func (p plot) draw(c canvas, top int) {
 // labels has the highest and lowest power and zero by row, with round powers in between where there is room.
 func (p plot) labels() map[int]string {
 	const apart = 3 // rows
-	last := len(p.cells) - 1
-	labels := map[int]string{0: fmt.Sprintf("%.0f kW", p.high), p.row(0) / 4: "0"}
-	if p.low < 0 && p.row(0)/4 < last {
+	first, last := p.row(p.high)/4, p.row(p.low)/4
+	labels := map[int]string{first: fmt.Sprintf("%.0f kW", p.high), p.zero / 4: "0"}
+	if last > p.zero/4 {
 		labels[last] = fmt.Sprintf("%.0f kW", p.low)
 	}
 	var step float64
 	for _, step = range []float64{1, 2, 5, 10, 20, 50, 100} {
-		if step/(p.high-p.low)*float64(last) >= apart {
+		if step/(p.high-p.low)*float64(last-first) >= apart {
 			break
 		}
 	}
 	for v := math.Ceil(p.low/step) * step; v < p.high; v += step {
-		if y := p.row(v) / 4; v != 0 && y >= apart-1 && y <= last-apart+1 {
+		if y := p.row(v) / 4; v != 0 && y >= first+apart-1 && y <= last-apart+1 {
 			labels[y] = fmt.Sprintf("%.0f kW", v)
 		}
 	}
@@ -383,5 +401,5 @@ func (p plot) labels() map[int]string {
 
 // row is the row of dots for a power in kilowatts.
 func (p plot) row(kilowatts float64) int {
-	return int(math.Round((p.high - kilowatts) / (p.high - p.low) * float64(4*len(p.cells)-1)))
+	return p.zero - int(math.Round(kilowatts/p.perDot))
 }
