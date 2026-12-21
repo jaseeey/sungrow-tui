@@ -241,6 +241,12 @@ too early while an export limit holds the panels back.
 They need a battery, a location, and some days to learn. A [daemon](#daemon) makes them much better, as it learns what
 the panels and the home do at each hour.
 
+### When the battery is full
+
+While solar charges the battery, its box says when it should be full, such as `full by 10:20`, or how far it gets, such
+as `reaches 88% today`. This goes by the same forecast and by what the home uses now, or in the morning by what it
+usually uses when that is more. It allows for charging slowing down above 95%, as measured on one Sungrow SBH battery.
+
 ### Panel efficiency
 
 With the size of your panels, the dashboard shows how much of it they make, such as 38% of 10 kW. The details view also

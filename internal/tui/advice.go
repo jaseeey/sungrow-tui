@@ -44,6 +44,9 @@ func (m model) adviceFor(n node, v nodeView) advice {
 		if outlook, isKnown := m.batteryOutlook(); isKnown {
 			return outlook
 		}
+		if outlook, isKnown := m.chargeOutlook(); isKnown {
+			return outlook
+		}
 	case grid:
 		if m.isImportHigh() {
 			a.color, a.isWarning = errorColor, true

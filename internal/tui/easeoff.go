@@ -151,12 +151,7 @@ func (m model) batteryAfter(periods []period, homeW float64, stop int) (best flo
 		} else {
 			best = max(best, level)
 		}
-		power := p.solar - use - inverterUse
-		if power > 0 {
-			power *= 1 - batteryLoss
-		} else {
-			power /= 1 - batteryLoss
-		}
+		power := batteryPower(p.solar, use)
 		level = min(level+power/1000*p.hours, size)
 		if level <= 0 {
 			level, isLasting = 0, false
@@ -165,4 +160,14 @@ func (m model) batteryAfter(periods []period, homeW float64, stop int) (best flo
 		}
 	}
 	return best, isLasting
+}
+
+// batteryPower is what is left of solar to charge the battery after the home's use, or, below zero, what the battery
+// has to give.
+func batteryPower(solarW, homeW float64) float64 {
+	power := solarW - homeW - inverterUse
+	if power > 0 {
+		return power * (1 - batteryLoss)
+	}
+	return power / (1 - batteryLoss)
 }
