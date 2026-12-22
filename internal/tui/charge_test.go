@@ -95,6 +95,30 @@ func TestChargeOutlookStopsAtTheFloor(t *testing.T) {
 	}
 }
 
+// At 20 kW, 30 kWh go from 35% to 84% in 44 minutes. The slower rest takes about 39.
+func TestChargeOutlookCountsTheGrid(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want string
+	}{
+		{"with solar", at(11, 0), "full by 12:20"},
+		{"overnight without a forecast", at(23, 0), "full by 00:20"},
+	} {
+		m := using(flowMetrics(10000, 2000, -12000, -20000), tc.now)
+		m.metrics.BatterySOCPercent = 35
+		if a := m.adviceFor(battery, m.nodes()[battery]); a.text != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, a.text, tc.want)
+		}
+	}
+	m := charging(at(10, 0), 1500, 50)
+	want, _ := m.chargeOutlook()
+	m.metrics.GridPowerW = 50
+	if got, _ := m.chargeOutlook(); got != want {
+		t.Errorf("%q with a trickle from the grid, want %q", got.text, want.text)
+	}
+}
+
 func TestChargeOutlookNeedsToKnowEnough(t *testing.T) {
 	for name, change := range map[string]func(m *model){
 		"no forecast":       func(m *model) { m.forecast.outlook = forecast.Outlook{} },

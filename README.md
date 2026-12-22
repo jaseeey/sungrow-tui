@@ -245,7 +245,8 @@ the panels and the home do at each hour.
 
 While solar charges the battery, its box says when it should be full, such as `full by 10:20`, or how far it gets, such
 as `reaches 88% today`. This goes by the same forecast and by what the home uses now, or in the morning by what it
-usually uses when that is more. It allows for charging slowing down above 95%, as measured on one Sungrow SBH battery.
+usually uses when that is more. While the battery charges from the grid, it goes by how fast that is. It allows for
+charging slowing down above 95%, as measured on one Sungrow SBH battery.
 
 ### Panel efficiency
 
