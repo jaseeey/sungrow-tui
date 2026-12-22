@@ -173,6 +173,7 @@ Add `-h` to a command to see its options.
 |---|---|
 | `d` | Switch between the power flow and the details of the strings, battery and inverter. |
 | `g` | Change how far back the graph goes. Needs a [daemon](#daemon). |
+| `v`, or click a box or a name above the graph | Switch the graph between solar and home, the battery, the grid, and all of them. |
 | Click or drag on the graph | Show the figures at that moment. |
 | `←` `→` | Do the same from the keyboard, moving one step at a time. |
 | `Esc` | Clear the marker on the graph. |
@@ -194,8 +195,8 @@ your home. To select text with the mouse, most terminals need Shift held down, o
 
 - **Arrows** have the colour of the source they stand for. The inverter only reports totals, so this is an estimate:
   solar serves the home first, then the battery, then the grid.
-- **On the graph**, what the home uses is in front of the solar, battery and grid power that supply it. What shows above
-  it is spare. Below zero is charging and exporting.
+- **On the graph**, what the home uses is in front of solar, so what shows above it is spare. The view of everything also
+  stacks battery and grid power on top of solar. Below zero is charging and exporting.
 - **Spare solar** is what the home is not using, so it is being exported or charging the battery. There may be more when
   an export limit holds the panels back.
 - **The grid box turns red** when at least 200 W has come from the grid for 30 seconds, unless it charges the battery.

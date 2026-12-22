@@ -89,6 +89,11 @@ func (l layout) totalsTop() int {
 	return l.height - l.graphHeight - l.totalsHeight - l.bottom
 }
 
+// graphTop is the first row of the graph's box.
+func (l layout) graphTop() int {
+	return l.totalsTop() + l.totalsHeight + 1
+}
+
 // linePath lists the cells from a node's box to the inverter, outermost first.
 func (l layout) linePath(n node) []point {
 	corner := l.corner(n)

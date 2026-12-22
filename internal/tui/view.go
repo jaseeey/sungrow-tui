@@ -484,7 +484,7 @@ func (m model) drawKeys(c canvas) {
 	keys = append(keys, labeled{"r", "refresh"}, labeled{"q", "quit"})
 	needed := len(keys) // how many are drawn even when they do not fit
 	if p, isShown := m.shownPlot(); isShown {
-		keys = append(keys, labeled{"←→", "inspect"})
+		keys = append(keys, labeled{"v", "view"}, labeled{"←→", "inspect"})
 		if _, isMarked := p.marker(m.marked); isMarked {
 			keys = append(keys, labeled{"esc", "clear"})
 		}

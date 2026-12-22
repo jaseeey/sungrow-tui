@@ -89,64 +89,89 @@ func (m model) liveWindow() time.Duration {
 
 // drawHistory draws the graph in a box.
 func (m model) drawHistory(c canvas, l layout) {
-	corner, height := point{0, l.totalsTop() + l.totalsHeight + 1}, l.graphHeight-1
-	h, window, title := m.graphed()
-	marker, isMarked := 0, false
-	if p, isShown := m.shownPlot(); isShown {
-		if marker, isMarked = p.marker(m.marked); isMarked {
-			title += " · " + p.span(marker)
-			if weather := weatherText(p.weather(marker, h)); weather != "" {
-				title += " · " + weather
-			}
-		}
-	}
+	corner, height := point{0, l.graphTop()}, l.graphHeight-1
+	h, window, _ := m.graphed()
+	title := m.graphTitle()
 	c.box(corner, l.width, height, title, textColor, dimColor)
+	m.drawTabs(c, l, title)
 	top := 0
 	if height >= 14 {
 		top = 1 // a blank row above the legend, when the plot can spare it
 	}
 	inside := c.inside(corner, l.width, height)
-	drawGraph(inside, top, height-2-top, h, window, m.nodes())
-	if isMarked {
-		drawMarked(inside, top, height-2-top, marker, h, window, m.nodes())
+	drawGraph(inside, top, height-2-top, h, window, m.graphView, m.nodes())
+	if p, isShown := m.shownPlot(); isShown {
+		if marker, isMarked := p.marker(m.marked); isMarked {
+			drawMarked(inside, top, height-2-top, marker, h, window, m.nodes())
+		}
 	}
 }
 
+// graphTitle is the time that the graph spans, and the time and weather of the marker when there is one.
+func (m model) graphTitle() string {
+	h, _, title := m.graphed()
+	p, isShown := m.shownPlot()
+	if !isShown {
+		return title
+	}
+	if marker, isMarked := p.marker(m.marked); isMarked {
+		title += " · " + p.span(marker)
+		if weather := weatherText(p.weather(marker, h)); weather != "" {
+			title += " · " + weather
+		}
+	}
+	return title
+}
+
 // drawGraph draws a legend, the plot and its times in the given rows of the canvas.
-func drawGraph(c canvas, top, height int, h history, window time.Duration, nodes [nodeCount]nodeView) {
-	drawLegend(c, top, nodes)
+func drawGraph(
+	c canvas, top, height int, h history, window time.Duration, view graphView, nodes [nodeCount]nodeView,
+) {
+	drawLegend(c, top, view, nodes)
 	if len(h) == 0 {
 		return
 	}
+	h = view.of(h)
 	p := newPlot(len(c[0])-graphLabelWidth-graphPercentWidth, height-3, h, window)
 	var power [nodeCount][]float64
 	for n := range power {
 		power[n] = p.series(h, func(s sample) float64 { return s.watts[n] / 1000 })
 	}
 	p.fill(power, nodes)
-	// 100% is drawn level with the highest power and 0% with none.
-	p.overlay(p.series(h, func(s sample) float64 { return min(max(s.percent, 0), 100) / 100 * p.high }))
+	if graphViews[view].hasLevel {
+		empty := 0.0 // the power that 0% is drawn level with, as 100% is with the highest
+		if view == batteryView {
+			empty = p.low
+		}
+		p.overlay(p.series(h, func(s sample) float64 { return empty + min(max(s.percent, 0), 100)/100*(p.high-empty) }))
+		right := graphLabelWidth + len(p.cells[0]) + 1
+		c.text(right, top+2+p.row(p.high)/4, "100%", dimColor)
+		c.text(right, top+2+p.row(empty)/4, "0%", dimColor)
+	}
 	p.draw(c, top+2)
 	drawTimes(c, top+height-1, p)
 }
 
-func drawLegend(c canvas, y int, nodes [nodeCount]nodeView) {
+func drawLegend(c canvas, y int, view graphView, nodes [nodeCount]nodeView) {
 	x := graphLabelWidth
-	for _, v := range nodes {
+	for _, n := range graphViews[view].nodes {
+		v := nodes[n]
 		c.text(x, y, "●", v.color)
 		c.text(x+2, y, v.title, dimColor)
 		x += len(v.title) + 5
 	}
-	level := "Battery level"
-	c.text(x, y, "●", textColor)
-	c.text(x+2, y, level, dimColor)
-	x += len(level) + 5
-	drawSignHint(c, x, y)
+	if graphViews[view].hasLevel {
+		level := "Battery level"
+		c.text(x, y, "●", textColor)
+		c.text(x+2, y, level, dimColor)
+		x += len(level) + 5
+	}
+	drawSignHint(c, x, y, view)
 }
 
 // drawSignHint explains negative power when there is room.
-func drawSignHint(c canvas, x, y int) {
-	if hint := "below 0: charging, exporting"; x+len(hint) <= len(c[y]) {
+func drawSignHint(c canvas, x, y int, view graphView) {
+	if hint := graphViews[view].hint; x+len(hint) <= len(c[y]) {
 		c.text(x, y, hint, dimColor)
 	}
 }
@@ -359,9 +384,6 @@ func (p plot) dot(x, y int) {
 
 func (p plot) draw(c canvas, top int) {
 	zero, labels := p.row(0)/4, p.labels()
-	right := graphLabelWidth + len(p.cells[0]) + 1
-	c.text(right, top+p.row(p.high)/4, "100%", dimColor)
-	c.text(right, top+zero, "0%", dimColor)
 	for y, row := range p.cells {
 		label := labels[y]
 		c.text(graphLabelWidth-1-utf8.RuneCountInString(label), top+y, label, dimColor)

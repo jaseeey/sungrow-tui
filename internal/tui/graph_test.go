@@ -35,7 +35,7 @@ func TestGraphScale(t *testing.T) {
 func TestZeroKeepsItsLabelInAShortGraph(t *testing.T) {
 	c := newCanvas(100, 7) // 4 rows of plot
 	h := steady(noon, 5*time.Minute, [nodeCount]float64{solar: 8000, battery: -500})
-	drawGraph(c, 0, 7, h, 10*time.Minute, model{}.nodes())
+	drawGraph(c, 0, 7, h, 10*time.Minute, everything, model{}.nodes())
 	row := strings.Split(c.String(), "\n")[4]
 	if got := strings.TrimSpace(string([]rune(row)[:graphLabelWidth])); got != "0" {
 		t.Errorf("label beside 0%% = %q, want \"0\":\n%s", got, c)
@@ -93,7 +93,7 @@ func TestGraphAlwaysShowsTheHome(t *testing.T) {
 		h := steady(noon, 10*time.Minute, watts)
 		for height := 10; height < 40; height++ { // from where 800 W is more than one dot
 			c := newCanvas(100, height)
-			drawGraph(c, 0, height, h, 10*time.Minute, model{}.nodes())
+			drawGraph(c, 0, height, h, 10*time.Minute, everything, model{}.nodes())
 			isShown := false
 			for _, row := range c[2 : height-1] {
 				isShown = isShown || row[50].color == homeColor
@@ -113,7 +113,7 @@ func TestGraphHasGuides(t *testing.T) {
 		57: {"12 kW", "10 kW", "8 kW", "6 kW", "4 kW", "2 kW", "0", "-2 kW", "-4 kW", "-6 kW"},
 	} {
 		c := newCanvas(100, height)
-		drawGraph(c, 0, height, h, 10*time.Minute, model{}.nodes())
+		drawGraph(c, 0, height, h, 10*time.Minute, everything, model{}.nodes())
 		var labels []string
 		for _, row := range strings.Split(c.String(), "\n")[2 : height-1] {
 			cells := []rune(row)
@@ -296,7 +296,7 @@ func TestHistorySurvivesTheClockMovingBack(t *testing.T) {
 // graphRows draws a 100-column graph with a 10-row plot and returns its legend, plot and time rows.
 func graphRows(h history) []string {
 	c := newCanvas(100, 13)
-	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	drawGraph(c, 0, 13, h, 10*time.Minute, everything, model{}.nodes())
 	rows := strings.Split(c.String(), "\n")
 	return append(rows[:1], rows[2:]...) // without the margin under the legend
 }
@@ -319,12 +319,12 @@ func TestUnreadBatteryLevelIsNotZero(t *testing.T) {
 func TestGraphKeepsTheZeroLineAndBatteryLevelClear(t *testing.T) {
 	h := steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000, home: 8000})
 	c := newCanvas(100, 13)
-	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	drawGraph(c, 0, 13, h, 10*time.Minute, everything, model{}.nodes())
 	if got := c[6][50]; got.color != textColor || got.r <= brailleBlank || got.r == '⣿' {
 		t.Errorf("battery level is hidden behind solar: %q in %q", got.r, got.color)
 	}
 	h = steady(noon, 10*time.Minute, [nodeCount]float64{})
-	drawGraph(c, 0, 13, h, 10*time.Minute, model{}.nodes())
+	drawGraph(c, 0, 13, h, 10*time.Minute, everything, model{}.nodes())
 	if got := c[11][50]; got != (cell{'─', dimColor}) {
 		t.Errorf("idle power covers the zero line: %q in %q", got.r, got.color)
 	}
@@ -332,7 +332,7 @@ func TestGraphKeepsTheZeroLineAndBatteryLevelClear(t *testing.T) {
 
 func TestGraphLegendHasAMargin(t *testing.T) {
 	c := newCanvas(100, 13)
-	drawGraph(c, 0, 13, steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000}), 10*time.Minute, model{}.nodes())
+	drawGraph(c, 0, 13, steady(noon, 10*time.Minute, [nodeCount]float64{solar: 8000}), 10*time.Minute, everything, model{}.nodes())
 	if row := strings.Split(c.String(), "\n")[1]; strings.TrimSpace(row) != "" {
 		t.Errorf("row under the legend = %q, want it blank", row)
 	}
@@ -340,7 +340,9 @@ func TestGraphLegendHasAMargin(t *testing.T) {
 
 func TestGraphLegend(t *testing.T) {
 	want := "● Solar   ● Battery   ● Grid   ● Home   ● Battery level   below 0: charging, exporting"
-	next, _ := newModel(Source{}, config.Default()).Update(tea.WindowSizeMsg{Width: 100, Height: graphMinWindowHeight})
+	m := newModel(Source{}, config.Default())
+	m.graphView = everything
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: graphMinWindowHeight})
 	if view := next.View(); !strings.Contains(view, want) {
 		t.Errorf("before the first reading:\n%s", view)
 	}
@@ -358,7 +360,7 @@ func TestGraphNeedsRoom(t *testing.T) {
 func BenchmarkGraph(b *testing.B) {
 	h := steady(noon, 10*time.Minute, [nodeCount]float64{8000, -3000, -2000, 3000})
 	for b.Loop() {
-		drawGraph(newCanvas(200, 20), 0, 20, h, 10*time.Minute, model{}.nodes())
+		drawGraph(newCanvas(200, 20), 0, 20, h, 10*time.Minute, everything, model{}.nodes())
 	}
 }
 

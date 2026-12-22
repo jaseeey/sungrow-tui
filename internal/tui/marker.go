@@ -102,7 +102,7 @@ func drawMarked(c canvas, top, height, x int, h history, window time.Duration, n
 		left += f.width() + gap
 	}
 	if isShort {
-		drawSignHint(c, left+2, top)
+		drawSignHint(c, left+2, top, everything)
 	}
 }
 

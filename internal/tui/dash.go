@@ -59,6 +59,7 @@ type model struct {
 	isFetching bool // one read at a time: ticks and refreshes are skipped while it is set
 	isQuitting bool
 	history    history
+	graphView  graphView
 	marked     time.Time // the moment on the graph to show the values of, or zero
 
 	batteryInfo      sungrow.Battery // zero until it has been read
@@ -135,6 +136,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.isShowingDetails = !m.isShowingDetails
 		case "g", "G":
 			return m.nextSpan()
+		case "v", "V":
+			m.graphView = (m.graphView + 1) % viewCount
 		case "left":
 			m = m.stepMarker(-1)
 		case "right":
@@ -143,6 +146,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.marked = time.Time{}
 		}
 	case tea.MouseMsg:
+		if next, isClicked := m.clickView(msg); isClicked {
+			return next, nil
+		}
 		return m.clickMarker(msg), nil
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
